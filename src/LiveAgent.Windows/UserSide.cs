@@ -77,7 +77,7 @@ public sealed class EscapeWatch : IDisposable
 /// <summary>Moves the terminal out of the picture while a task runs, and brings it back.</summary>
 public sealed class HiddenConsole : IDisposable
 {
-    private readonly nint _window;
+    private nint _window;
 
     public HiddenConsole()
     {
@@ -93,6 +93,7 @@ public sealed class HiddenConsole : IDisposable
     public void Dispose()
     {
         if (_window != 0) Native.ShowWindow(_window, Native.SW_RESTORE);
+        _window = 0;
     }
 }
 

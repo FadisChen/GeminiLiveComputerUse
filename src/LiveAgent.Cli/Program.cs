@@ -36,6 +36,7 @@ int Help()
           run "目標" [選項]         執行任務，預設試行（不操作電腦）
               --execute             實際操作電腦
               --max-steps <n>       每執行 n 步詢問是否繼續，預設 100
+              --voice <模式>        off 不出聲、result 只報結果（預設）、all 全程播放
 
         任務中按 Esc 停止。
         """);
@@ -107,13 +108,16 @@ async Task<int> RunAsync(string goal, string[] options)
 {
     var execute = false;
     var maxSteps = 100;
+    VoiceMode? voice = null;
     for (var i = 0; i < options.Length; i++)
         if (options[i] == "--execute") execute = true;
         else if (options[i] == "--max-steps" && i + 1 < options.Length && int.TryParse(options[++i], out var n) && n > 0) maxSteps = n;
+        else if (options[i] == "--voice" && i + 1 < options.Length && options[i + 1] is "off" or "result" or "all") voice = Enum.Parse<VoiceMode>(options[++i], ignoreCase: true);
         else throw new CommandException($"無法辨識的選項：{options[i]}");
 
     var key = RequireKey();
     var settings = Settings.Load();
+    if (voice is { } v) settings = settings with { Voice = v };
     RequireConsent();
     using var stop = new CancellationTokenSource();
     using var escape = new EscapeWatch(stop.Cancel);
@@ -122,9 +126,9 @@ async Task<int> RunAsync(string goal, string[] options)
 
     Console.WriteLine(execute ? "實際操作模式。按 Esc 停止。" : "試行模式：只規劃，不操作電腦。按 Esc 停止。");
     TaskOutcome outcome;
-    using (new HiddenConsole())
+    using (var hidden = new HiddenConsole())
         outcome = await TaskRunner.RunAsync(new TaskRequest(goal, execute, maxSteps), key, settings, new DialogApproval(), Status,
-            s => Status($"第 {s.Step} 步 {s.Description} → {s.Outcome}"), stop.Token);
-    Console.WriteLine("\n" + outcome.Describe());
+            s => Status($"第 {s.Step} 步 {s.Description} → {s.Outcome}"),
+            o => { hidden.Dispose(); Console.WriteLine("\n" + o.Describe()); }, stop.Token);
     return outcome.Result.Status == RunStatus.Done ? 0 : 1;
 }

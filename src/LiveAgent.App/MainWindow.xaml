@@ -21,6 +21,14 @@
                 <Label Content="每幾步詢問一次(_M)" Target="{Binding ElementName=MaxSteps}" VerticalAlignment="Center" Margin="20,0,6,0" Padding="0" />
                 <TextBox x:Name="MaxSteps" Text="100" ToolTip="執行到這個步數時，詢問是否繼續" Width="64" MaxLength="4" VerticalAlignment="Center" HorizontalAlignment="Left" />
             </DockPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Label Content="語音(_V)" Target="{Binding ElementName=Voice}" VerticalAlignment="Center" Margin="0,0,8,0" Padding="0" />
+                <ComboBox x:Name="Voice" MinWidth="200">
+                    <ComboBoxItem Content="關閉" />
+                    <ComboBoxItem Content="只報告結果" />
+                    <ComboBoxItem Content="全程播放模型的語音" />
+                </ComboBox>
+            </StackPanel>
             <TextBlock Margin="0,8,0,0" Opacity="0.7" TextWrapping="Wrap"
                        Text="未勾選「實際操作電腦」時只規劃步驟。任務中請不要操作電腦，按 Esc 停止。" />
         </StackPanel>

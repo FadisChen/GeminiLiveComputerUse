@@ -19,7 +19,29 @@ public partial class MainWindow : Window
         InitializeComponent();
         Steps.ItemsSource = _steps;
         ShowKeyStatus();
+        try { Voice.SelectedIndex = (int)Settings.Load().Voice; }
+        catch (CommandException) { Voice.SelectedIndex = (int)VoiceMode.Result; } // starting a task says what is wrong with the file
         Goal.Focus();
+    }
+
+    /// <summary>The choice in the window; remembered when it is not the saved one.</summary>
+    private Settings LoadSettings()
+    {
+        var settings = Settings.Load();
+        var voice = (VoiceMode)Voice.SelectedIndex;
+        if (settings.Voice == voice) return settings;
+        settings = settings with { Voice = voice };
+        settings.Save();
+        return settings;
+    }
+
+    private void ShowResult(TaskOutcome outcome, bool dryRun)
+    {
+        ResultTitle.Text = (dryRun ? "試行" : "") + outcome.Title;
+        ResultText.Text = outcome.Result.Summary;
+        ResultNumbers.Text = outcome.Numbers;
+        ResultPanel.Visibility = Visibility.Visible;
+        if (!_closing) { WindowState = WindowState.Normal; Activate(); }
     }
 
     private void ShowKeyStatus()
@@ -59,7 +81,7 @@ public partial class MainWindow : Window
         if (WindowsSetup.Locked()) throw new CommandException("電腦目前已鎖定，請解鎖後再執行。");
         if (_keys.Load() is null) AskForKey();
         if (_keys.Load() is not { } key) return;
-        var settings = Settings.Load();
+        var settings = LoadSettings();
         if (!Consent.Given)
         {
             if (MessageBox.Show(this, Consent.Notice + "\n\n是否同意？", "資料告知", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) != MessageBoxResult.Yes) return;
@@ -81,19 +103,17 @@ public partial class MainWindow : Window
             overlay.Show();
             var request = new TaskRequest(goal, Execute.IsChecked == true, maxSteps);
             // Off this thread: looking at the screen and at accessibility blocks.
-            var outcome = await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
-                s => Dispatcher.BeginInvoke(() => _steps.Add(s)), stop.Token));
-            ResultTitle.Text = (request.Execute ? "" : "試行") + outcome.Title;
-            ResultText.Text = outcome.Result.Summary;
-            ResultNumbers.Text = outcome.Numbers;
-            ResultPanel.Visibility = Visibility.Visible;
+            await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
+                s => Dispatcher.BeginInvoke(() => _steps.Add(s)),
+                // Shown before it is spoken; the bar and the frame are for the work, which is over.
+                o => Dispatcher.BeginInvoke(() => { overlay.Dispose(); ShowResult(o, !request.Execute); }), stop.Token));
         }
         finally
         {
             _running = null;
             Inputs.IsEnabled = true;
             ShowKeyStatus();
-            if (!_closing) { WindowState = WindowState.Normal; Activate(); }
+            if (!_closing && WindowState == WindowState.Minimized) { WindowState = WindowState.Normal; Activate(); }
         }
     }
 

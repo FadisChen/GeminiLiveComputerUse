@@ -9,7 +9,7 @@ namespace LiveAgent.App;
 
 /// <summary>
 /// What the user sees while a task runs: a frame around the primary screen and the bar, which also asks for confirmation
-/// without taking the focus. Created, shown and disposed on a UI thread; the rest can be called from anywhere.
+/// without taking the focus. Created, shown and disposed (more than once is fine) on a UI thread; the rest can be called from anywhere.
 /// </summary>
 public sealed class TaskOverlay : IApprovalGate, IDisposable
 {
@@ -88,5 +88,6 @@ public sealed class TaskOverlay : IApprovalGate, IDisposable
         _watch.Dispose();
         _bar.Close();
         foreach (var w in _edges) w.Close();
+        _edges.Clear();
     }
 }

@@ -6,5 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="../LiveAgent.Core/LiveAgent.Core.csproj" />
     <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
   </ItemGroup>
 </Project>

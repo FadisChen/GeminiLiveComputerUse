@@ -39,6 +39,11 @@ public sealed record ServerMessage
     public IReadOnlyList<string> Cancelled { get; init; } = [];
     public bool HasModelTurn { get; init; }
     public bool TurnComplete { get; init; }
+    /// <summary>Everything was generated; the turn can end later, once it would have been heard.</summary>
+    public bool GenerationComplete { get; init; }
+    public bool Interrupted { get; init; }
+    /// <summary>Speech, 24 kHz 16-bit mono; null when the message has none.</summary>
+    public byte[]? Audio { get; init; }
     public string? Transcript { get; init; }
     public Usage? Usage { get; init; }
     public bool GoAway { get; init; }
@@ -134,6 +139,9 @@ public static class LiveProtocol
             Cancelled = Items(m["toolCallCancellation"]?["ids"]).Where(i => i is not null).Select(i => i!.ToString()).ToList(),
             HasModelTurn = content?["modelTurn"] is not null,
             TurnComplete = Flag(content?["turnComplete"]),
+            GenerationComplete = Flag(content?["generationComplete"]),
+            Interrupted = Flag(content?["interrupted"]),
+            Audio = Speech(content?["modelTurn"]?["parts"]),
             Transcript = content?["outputTranscription"]?["text"]?.ToString(),
             Usage = m["usageMetadata"] is JsonObject u
                 ? new Usage(Int(u["promptTokenCount"]), Int(u["responseTokenCount"]), Int(u["totalTokenCount"]), (JsonObject)u.DeepClone()) : null,
@@ -141,6 +149,16 @@ public static class LiveProtocol
             ResumeHandle = Flag(update?["resumable"]) && !string.IsNullOrWhiteSpace(handle) ? handle : null,
             Error = m["error"] is JsonObject e ? $"{e["code"]} {e["status"]} {e["message"]}".Trim() : null,
         };
+    }
+
+    private static byte[]? Speech(JsonNode? parts)
+    {
+        var all = new List<byte>();
+        foreach (var part in Items(parts))
+            if (part?["inlineData"] is JsonObject data && data["mimeType"]?.ToString().StartsWith("audio/pcm", StringComparison.OrdinalIgnoreCase) == true)
+                try { all.AddRange(Convert.FromBase64String(data["data"]?.ToString() ?? "")); }
+                catch (FormatException) { } // a damaged piece is a gap in the sound, nothing more
+        return all.Count > 0 ? [.. all] : null;
     }
 
     internal static int Int(JsonNode? n) => n is not null && int.TryParse(n.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : 0;

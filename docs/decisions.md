@@ -7,6 +7,8 @@
 | 模型用 `gemini-4-live`，ID 為設定項 | 免費層 RPM／RPD「Not set」；`gemini-live-1` 只有 5 RPM、20 RPD | `gemini-live-1` 免費額度提高，或改用付費層 |
 | 視覺為主＋UIA 輔助 | 可操作自繪 UI；UIA 提供點擊校正與安全判斷 | `grounding` 未達標 |
 | 只用文字下指令 | 先驗證操作能力；語音約 25 tokens／秒 | M2 通過 |
+| 模型語音由設定決定是否播放，預設只報告結果 | 使用者 2026-12-22 要求；模型本來就只輸出聲音 | 全程播放明顯變慢或多用 token |
+| 結束語音以回應 `finish` 觸發，並以 Windows 語音備援 | 官方未說明做法；論壇有 `gemini-4-live` 在工具回應後不出聲的回報 | 真實 API 實測 |
 | 先 Console 後 WPF | 實測不過時不浪費介面的工 | 2026-12-22 使用者暫時無法實測、要求繼續開發，因此先做 WPF；M0 仍是驗收門檻 |
 | C#／.NET 10 | 可重用 Deskmate 的執行器與 Live 連線程式 | — |
 | 自訂座標工具，不用 `computer_use` | 官方支援清單沒有任何 Live 模型 | 清單加入 Live 模型 |

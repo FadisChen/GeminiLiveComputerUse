@@ -29,9 +29,10 @@ public sealed record StepRecord(int Step, string Description, string Log, string
 /// <summary>
 /// Look → decide → check → act → look again, until the model finishes or a limit is reached. Runs one action at a time and
 /// keeps its own record of what was done, so a lost connection never makes it do something twice.
+/// With a <paramref name="speaker"/>, what the model says meanwhile is heard.
 /// </summary>
 public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor executor, IApprovalGate approvals, TokenMeter meter,
-    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null)
+    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null, ISpeaker? speaker = null)
 {
     private const double StaleShare = 0.15;
     private const double SettledShare = 0.002;
@@ -53,6 +54,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private bool _forgot;
     private int _steps;
     private int _resyncs;
+
+    /// <summary>The calls with which the model ended the task; they are not answered yet.</summary>
+    public IReadOnlyList<ToolCall> FinishCalls { get; private set; } = [];
 
     private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null, bool ConnectionFault = false);
 
@@ -111,6 +115,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
                     _lastPrompt = usage.Prompt;
                 }
             }
+            if (message.Interrupted) speaker?.Clear();
+            if (message.Audio is { } audio) speaker?.Play(audio);
             if (!string.IsNullOrWhiteSpace(message.Transcript)) status?.Invoke("模型：" + message.Transcript.Trim());
             if (message.ToolCalls.Count > 0)
             {
@@ -127,7 +133,10 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         var call = calls[0];
         var parsed = ActionParser.Parse(call.Name, call.Args);
         if (parsed.Action is FinishAction finish)
+        {
+            FinishCalls = calls;
             return End(finish.Success ? RunStatus.Done : RunStatus.Failed, (options.DryRun ? "【試行】" : "") + finish.Summary);
+        }
 
         if (call.Args["progress"]?.ToString().ReplaceLineEndings(" ").Trim() is { Length: > 0 } notes)
             _notes = notes.Length > MaxNotes ? notes[..MaxNotes] : notes;

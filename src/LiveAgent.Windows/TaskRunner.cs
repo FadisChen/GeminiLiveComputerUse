@@ -15,14 +15,16 @@ public sealed record TaskOutcome(RunResult Result, long Tokens, string LogPath)
 /// <summary>Puts a task together from the real parts; the console and the window differ only in how they show it and ask.</summary>
 public static class TaskRunner
 {
+    /// <summary><paramref name="onResult"/> runs as soon as the result is settled; this returns after it has also been spoken.</summary>
     public static async Task<TaskOutcome> RunAsync(TaskRequest request, string key, Settings settings, IApprovalGate approvals,
-        Action<string> status, Action<StepRecord> onStep, CancellationToken ct)
+        Action<string> status, Action<StepRecord> onStep, Action<TaskOutcome> onResult, CancellationToken ct)
     {
         using var log = new JsonLog("runs", "run");
         using var executor = new DesktopExecutor();
         var meter = new TokenMeter(settings.TokensPerMinute);
+        using var speaker = settings.Voice == VoiceMode.Off ? null : new WindowsSpeaker(status);
         await using var client = new LiveClient(() => new WebSocketLiveTransport(), key,
-            settings.Setup(AgentPrompt.Instruction(request.Goal, !request.Execute), AgentPrompt.Tools()), log: status);
+            settings.Setup(AgentPrompt.Instruction(request.Goal, !request.Execute, speak: settings.Voice == VoiceMode.All), AgentPrompt.Tools()), log: status);
         var loop = new AgentLoop(client, new DesktopScreen(settings.Area, settings.MaxWidth), executor, approvals, meter,
             new AgentOptions { DryRun = !request.Execute, MaxSteps = request.MaxSteps, Delivery = settings.Delivery }, status: status,
             onStep: s =>
@@ -30,10 +32,15 @@ public static class TaskRunner
                 onStep(s);
                 // The typed text is left out; so is the outcome of listing, which is screen content.
                 log.Write(new { s.Step, action = s.Log, s.Performed, s.Element, s.ContextTokens, s.TokensPerMinute });
-            });
+            }, speaker: settings.Voice == VoiceMode.All ? speaker : null);
         var result = await loop.RunAsync(ct).ConfigureAwait(false);
         log.Write(new { status = result.Status.ToString(), result.Steps, result.Resyncs, meter.Total });
-        return new TaskOutcome(result, meter.Total, log.FilePath);
+        var outcome = new TaskOutcome(result, meter.Total, log.FilePath);
+        onResult(outcome);
+        if (speaker is not null && !ct.IsCancellationRequested)
+            try { await new SpokenReport(client, meter, speaker, settings.Delivery, status).RunAsync(result, loop.FinishCalls, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { } // Esc: enough heard
+        return outcome;
     }
 }
 

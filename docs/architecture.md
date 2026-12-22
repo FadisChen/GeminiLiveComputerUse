@@ -28,6 +28,7 @@ Core 不參考任何 Windows API。
 | `ILiveTransport` | 開啟、傳送、關閉 WebSocket，回報事件 | `WebSocketLiveTransport`；測試用假實作 |
 | `IScreen` | 擷取主螢幕或前景視窗：JPEG、frame 編號、縮放比例、灰階比對資料 | `DesktopScreen` |
 | `IExecutor` | 依座標查元素（hit-test）、列出元素、執行動作 | `DesktopExecutor` |
+| `ISpeaker` | 播放模型語音、以 Windows 語音朗讀 | `WindowsSpeaker`（NAudio.WinMM） |
 | `IApprovalGate` | 詢問使用者是否同意動作、是否繼續執行 | `DialogApproval`（Console）、`TaskOverlay`（WPF）；都是 5 分鐘未回答視為拒絕；測試直接回答 |
 
 `LiveClient` 管理一個邏輯 session 的多次連線（續接、退避、心跳）；`AgentLoop` 只負責任務流程與本機紀錄。
@@ -39,7 +40,7 @@ Core 不參考任何 Windows API。
 | 欄位 | 值 |
 |---|---|
 | `model` | `models/gemini-4-live`（設定項） |
-| `generationConfig.responseModalities` | `["AUDIO"]`，音訊丟棄 |
+| `generationConfig.responseModalities` | `["AUDIO"]`，依語音設定播放 |
 | `generationConfig.mediaResolution` | 預設 high，由 `grounding` 決定 |
 | `thinkingConfig` | 不設（即 MINIMAL，才能用 `BLOCKING`） |
 | `tools[].functionDeclarations[].behavior` | `BLOCKING` |
@@ -90,6 +91,17 @@ Core 不參考任何 Windows API。
 - Console 版：任務中 Console 最小化。確認用最上層 Win32 對話框（預設「否」），顯示期間只重送上一張影格，關閉後還原前景視窗並重新擷取。
 - WPF 版：在小條上確認，不搶焦點。F8／F9 由獨立執行緒的鍵盤 hook 接收，只在等待確認時攔截，忽略注入的按鍵。小條平時滑鼠穿透，只有等待確認時可點。
 - 任何時候按 Esc 停止，停止後不再送影格。
+
+## 語音
+
+`settings.json` 的 `Voice`：`Off` 不出聲；`Result`（預設）只報告結果；`All` 連同任務中模型說的話一起播放，提示詞也改為允許在新階段或遇到狀況時說一句話。沒有選擇播放的聲音不保存。
+
+結束時（`SpokenReport`）：
+
+1. 先寫入紀錄並顯示文字結果，語音不影響任務成敗。
+2. 模型以 `finish` 結束時，回應該呼叫並請它用一兩句話說明，播放這段聲音。
+3. 5 秒沒有聲音、說到一半斷線、接近額度，或任務不是由模型結束時，改用 Windows 中文語音朗讀文字結果。
+4. 按 Esc 停止則不出聲；朗讀中按 Esc 也會停止。
 
 ## 長時間執行
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LiveAgent.Core.Agent;
 using LiveAgent.Core.Live;
 
 namespace LiveAgent.Windows;
@@ -16,6 +17,9 @@ public sealed record Settings
     public int TargetTokens { get; init; } = 8_000;
     /// <summary>Tokens per minute to stay under; the free tier allows 65,000.</summary>
     public int TokensPerMinute { get; init; } = 60_000;
+
+    /// <summary>What is said out loud.</summary>
+    public VoiceMode Voice { get; init; } = VoiceMode.Result;
 
     public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiveAgent");
     private static string File_ => Path.Combine(Folder, "settings.json");
