@@ -7,11 +7,7 @@ namespace LiveAgent.App;
 /// <summary>The bar at the bottom of the screen: what is happening, and the question when one is open.</summary>
 public partial class BarWindow : Window
 {
-    public BarWindow()
-    {
-        InitializeComponent();
-        SizeChanged += (_, _) => Overlay.PlaceBottomCentre(Handle);
-    }
+    public BarWindow() => InitializeComponent();
 
     public nint Handle => new WindowInteropHelper(this).EnsureHandle();
 
@@ -30,6 +26,9 @@ public partial class BarWindow : Window
     {
         Question.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
         StatusRow.Visibility = asking ? Visibility.Collapsed : Visibility.Visible;
+        // The window itself gets its new height only at the end of the layout, after SizeChanged.
+        UpdateLayout();
+        Overlay.PlaceBottomCentre(Handle);
         Overlay.LetClicksThrough(Handle, !asking);
     }
 }

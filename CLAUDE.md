@@ -11,7 +11,7 @@
 
 ## 檢查
 
-`dotnet build`、`dotnet test`；動到 `LiveAgent.Windows` 時另跑 `dotnet run --project src/LiveAgent.Cli -- selftest`（會控制滑鼠，電腦需解鎖）。
+`dotnet build`、`dotnet test`；動到 `LiveAgent.Windows` 或 `LiveAgent.App` 時另跑 `dotnet run --project src/LiveAgent.Cli -- selftest`（會控制滑鼠，電腦需解鎖）。
 
 ## 限制
 

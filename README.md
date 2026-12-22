@@ -25,6 +25,8 @@ $la = "src\LiveAgent.Cli\bin\Debug\net10.0-windows10.0.22000.0\LiveAgent.Cli.exe
 
 實測失敗時，請保留 `%APPDATA%\LiveAgent\probes\` 的紀錄檔：內含完整的收發訊息（影像、聲音與續接代碼已移除，不含 API Key）。
 
+`selftest` 若只有小條、光框或確認按鈕的項目失敗，只影響視窗版，仍可繼續實測與使用主控台版。實體 F8／F9 需手動試：展開選單後按 F8，選單不應收起。
+
 `grounding` 與 `freshness` 通過時會把最佳設定寫入 `%APPDATA%\LiveAgent\settings.json`。通過條件見 [docs/features.md](docs/features.md)。
 
 畫面會傳給 Google；免費層內容會用於改進產品。執行前請關閉含個人或機密資料的視窗。

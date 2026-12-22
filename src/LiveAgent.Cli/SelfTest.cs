@@ -145,9 +145,12 @@ internal static class SelfTest
             var asking = screen.Capture();
             check("確認問題不在影像中", FrameDiff.Whole(before, asking) < 0.002, "");
             var no = CentreOf(overlay.Bar.NoButton);
+            check("確認按鈕在畫面內", System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea.Contains(no.X, no.Y), "");
             await executor.ExecuteAsync(new ClickAction(new Core.Agent.Point(0, 0, "拒絕"), false, false), new Target(no.X, no.Y, null), default);
             var answered = await Task.WhenAny(question, Task.Delay(3000)) == question;
             check("用滑鼠按「拒絕」", answered && !await question, "");
+            bar = CentreOf(overlay.Bar.StatusRow);
+            check("回答後小條底下的位置恢復可操作", WindowsSetup.WindowAt(bar.X, bar.Y) != overlay.Bar.Handle, "");
             check("回答後焦點不變", screen.Capture().Foreground == before.Foreground, "");
         }
         finally
