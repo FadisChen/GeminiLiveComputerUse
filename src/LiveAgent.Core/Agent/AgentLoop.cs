@@ -1,0 +1,266 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using LiveAgent.Core.Live;
+
+namespace LiveAgent.Core.Agent;
+
+public enum RunStatus { Done, Failed, Cancelled }
+
+public sealed record RunResult(RunStatus Status, string Summary, int Steps, int Resyncs);
+
+public sealed record AgentOptions
+{
+    public bool DryRun { get; init; } = true;
+    public int MaxSteps { get; init; } = 30;
+    public FrameDelivery Delivery { get; init; } = FrameDelivery.FrameThenResponse;
+    public TimeSpan ReplyTimeout { get; init; } = TimeSpan.FromSeconds(45);
+    /// <summary>First pause after an action; then the screen is polled until it stops changing.</summary>
+    public TimeSpan SettleFirst { get; init; } = TimeSpan.FromMilliseconds(400);
+    /// <summary>After a confirmation: the dialog fades out and the focus returns before the screen is compared.</summary>
+    public TimeSpan AfterApproval { get; init; } = TimeSpan.FromMilliseconds(400);
+    public TimeSpan SettlePoll { get; init; } = TimeSpan.FromMilliseconds(250);
+    public TimeSpan SettleMax { get; init; } = TimeSpan.FromSeconds(3);
+}
+
+/// <summary>One attempted action, for the console and the run log.</summary>
+public sealed record StepRecord(int Step, string Description, string Log, string Outcome, bool Performed, string? Element, int ContextTokens, int TokensPerMinute);
+
+/// <summary>
+/// Look → decide → check → act → look again, until the model finishes or a limit is reached. Runs one action at a time and
+/// keeps its own record of what was done, so a lost connection never makes it do something twice.
+/// </summary>
+public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor executor, IApprovalGate approvals, TokenMeter meter,
+    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null)
+{
+    private const double StaleShare = 0.15;
+    private const double SettledShare = 0.002;
+    private const int MaxNudges = 2;
+    private static readonly TimeSpan TurnGrace = TimeSpan.FromSeconds(5);
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly List<string> _performed = [];
+    private Frame _frame = null!;
+    private AgentAction? _last;
+    private AgentAction? _guard;
+    private string? _lastOutcome;
+    private int _steps;
+    private int _resyncs;
+
+    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null);
+
+    public async Task<RunResult> RunAsync(CancellationToken ct)
+    {
+        try
+        {
+            await client.ConnectAsync(ct).ConfigureAwait(false);
+            _frame = screen.Capture();
+            client.SendTurn("這是目前的螢幕。請依目標呼叫第一個工具。", _frame.Jpeg);
+            return await LoopAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return End(RunStatus.Cancelled, "已停止任務。"); }
+        catch (LiveClosedException e) { return End(RunStatus.Failed, "連線無法使用：" + e.Message); }
+        catch (ScreenUnavailableException e) { return End(RunStatus.Failed, e.Message); }
+    }
+
+    private async Task<RunResult> LoopAsync(CancellationToken ct)
+    {
+        var nudges = 0;
+        var turnEnded = false;
+        while (true)
+        {
+            Inbound? inbound;
+            try { inbound = await client.ReceiveAsync(turnEnded ? TurnGrace : options.ReplyTimeout, ct).ConfigureAwait(false); }
+            catch (LiveClosedException e) when (e.Kind != CloseKind.Fatal)
+            {
+                await ResyncAsync(e.Message, ct).ConfigureAwait(false);
+                turnEnded = false;
+                continue;
+            }
+
+            if (inbound is null)
+            {
+                if (++nudges > MaxNudges) return End(RunStatus.Failed, "模型沒有呼叫工具，任務停止。");
+                // A turn that ended without a call needs a push; plain silence more likely means a stuck connection.
+                if (!turnEnded && nudges > 1) await ResyncAsync("模型沒有回應", ct).ConfigureAwait(false);
+                else
+                {
+                    status?.Invoke("提醒模型呼叫工具");
+                    await PaceAsync(ct).ConfigureAwait(false);
+                    client.SendTurn("請直接呼叫一個工具執行下一步，或用 finish 結束。", null);
+                }
+                turnEnded = false;
+                continue;
+            }
+
+            var message = inbound.Message;
+            if (message.Usage is { } usage) meter.Record(inbound.Epoch, usage);
+            if (!string.IsNullOrWhiteSpace(message.Transcript)) status?.Invoke("模型：" + message.Transcript.Trim());
+            if (message.ToolCalls.Count > 0)
+            {
+                nudges = 0;
+                turnEnded = false;
+                if (await HandleAsync(message.ToolCalls, ct).ConfigureAwait(false) is { } end) return end;
+            }
+            else if (message.TurnComplete && inbound.Epoch == client.Epoch) turnEnded = true;
+        }
+    }
+
+    private async Task<RunResult?> HandleAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
+    {
+        var call = calls[0];
+        var parsed = ActionParser.Parse(call.Name, call.Args);
+        if (parsed.Action is FinishAction finish)
+            return End(finish.Success ? RunStatus.Done : RunStatus.Failed, (options.DryRun ? "【試行】" : "") + finish.Summary);
+
+        var before = _frame;
+        Outcome outcome;
+        if (parsed.Action is not { } action) outcome = new(parsed.Error!, false, false);
+        else
+        {
+            if (_steps >= options.MaxSteps) return End(RunStatus.Failed, $"已達 {options.MaxSteps} 步上限，任務未完成。");
+            _steps++;
+            var (result, element) = await StepAsync(call, action, ct).ConfigureAwait(false);
+            outcome = result;
+            if (outcome.Performed)
+            {
+                _performed.Add(action.Describe());
+                _last = action;
+                _lastOutcome = outcome.Message;
+            }
+            onStep?.Invoke(new StepRecord(_steps, action.Describe(), action.Log(), outcome.Message, outcome.Performed, element, meter.LastTurn, meter.InWindow()));
+            if (outcome.Stop is { } stop) return End(RunStatus.Cancelled, stop);
+        }
+
+        if (outcome.Performed) await SettleAsync(ct).ConfigureAwait(false);
+        // The call cannot be answered on a connection that is gone or going: the result travels in the resync instead.
+        if (!client.Connected || client.GoAway)
+        {
+            await ResyncAsync(client.GoAway ? "伺服器要求換線" : "連線中斷", ct).ConfigureAwait(false);
+            return null;
+        }
+        var response = new JsonObject { [outcome.Ok ? "result" : "error"] = outcome.Message };
+        var answers = new List<(ToolCall, JsonObject)> { (call, response) };
+        foreach (var extra in calls.Skip(1))
+            answers.Add((extra, new JsonObject { ["error"] = "一次只能執行一個動作，這個動作沒有執行。" }));
+        await PaceAsync(ct).ConfigureAwait(false);
+        client.SendToolResponse(answers, _frame.Id != before.Id ? _frame.Jpeg : null, options.Delivery);
+        return null;
+    }
+
+    private async Task<(Outcome, string?)> StepAsync(ToolCall call, AgentAction action, CancellationToken ct)
+    {
+        if (action is ListElementsAction) return (new(executor.ListElements(_frame, 1500), true, false), null);
+        if (_guard is { } done)
+        {
+            _guard = null;
+            if (!action.Repeatable && SameAs(done, action))
+                return (new("這個動作在重新連線前已經執行過，沒有再次執行。請看最新影像確認結果；如果真的需要再做一次，請再呼叫一次。", false, false), null);
+        }
+
+        Target? target = null;
+        if (action.At is { } at)
+        {
+            var (x, y) = _frame.ToScreen(at.X, at.Y);
+            target = executor.Resolve(x, y);
+        }
+        var element = target?.Element is { } e ? $"{e.Role}「{e.Name}」" : null;
+        var focused = action is TypeTextAction or PressKeysAction ? executor.Focused() : null;
+        var safety = SafetyPolicy.Evaluate(action, target, focused);
+        if (safety.Verdict == Verdict.Refuse) return (new("已擋下：" + safety.Reason, false, false), element);
+        if (options.DryRun)
+            return (new((safety.Verdict == Verdict.Confirm ? $"（實際執行時需要確認：{safety.Reason}）" : "") + "試行模式：沒有實際執行，請假設已成功並繼續規劃。", true, false), element);
+        if (safety.Verdict == Verdict.Confirm)
+        {
+            status?.Invoke($"等待確認：{action.Describe()}（{safety.Reason}）");
+            if (!await approvals.ApproveAsync(action.Describe(), safety.Reason, ct).ConfigureAwait(false))
+                return (new("使用者拒絕", false, false, $"使用者拒絕了「{action.Describe()}」，任務已停止。"), element);
+            await Task.Delay(options.AfterApproval, _time, ct).ConfigureAwait(false);
+        }
+
+        // The decision was made on a picture; act only while the screen still looks like it.
+        var now = screen.Capture();
+        if (Changed(action, target, now))
+        {
+            _frame = now;
+            return (new("畫面在決定後已經改變，動作沒有執行。請依最新影像重新判斷。", false, false), element);
+        }
+        if (client.IsCancelled(call.Id)) return (new("這個呼叫已被取消，沒有執行。", false, false), element);
+        if (!client.Connected) return (new("連線中斷，動作沒有執行。", false, false), element);
+        ct.ThrowIfCancellationRequested();
+        status?.Invoke("正在：" + action.Describe());
+        var result = await executor.ExecuteAsync(action, target, ct).ConfigureAwait(false);
+        return (new(result.Message, result.Ok, result.Ok), element);
+    }
+
+    private bool Changed(AgentAction action, Target? target, Frame now) => action switch
+    {
+        WaitAction or OpenAppAction or OpenUrlAction => false,
+        _ when target is not null => FrameDiff.Around(_frame, now, target.X, target.Y) > StaleShare,
+        // Keys go to whatever window is in front.
+        _ => _frame.Foreground != now.Foreground,
+    };
+
+    private static bool SameAs(AgentAction done, AgentAction next) => (done, next) switch
+    {
+        // The model never hits the same pixel twice.
+        (ClickAction a, ClickAction b) => a.Right == b.Right && a.Double == b.Double && Near(a.Target, b.Target),
+        (TypeTextAction a, TypeTextAction b) => a.Text == b.Text,
+        _ => done == next,
+    };
+
+    private static bool Near(Point a, Point b) => Math.Abs(a.X - b.X) <= 15 && Math.Abs(a.Y - b.Y) <= 15;
+
+    /// <summary>Waits until two looks in a row are the same, or the limit.</summary>
+    private async Task SettleAsync(CancellationToken ct)
+    {
+        var started = _time.GetTimestamp();
+        await Task.Delay(options.SettleFirst, _time, ct).ConfigureAwait(false);
+        var previous = screen.Capture();
+        while (_time.GetElapsedTime(started) < options.SettleMax)
+        {
+            await Task.Delay(options.SettlePoll, _time, ct).ConfigureAwait(false);
+            var next = screen.Capture();
+            var share = FrameDiff.Whole(previous, next);
+            previous = next;
+            if (share < SettledShare) break;
+        }
+        _frame = previous;
+    }
+
+    private async Task PaceAsync(CancellationToken ct)
+    {
+        while (meter.Delay() is var wait && wait > TimeSpan.Zero)
+        {
+            status?.Invoke($"接近每分鐘 token 上限，等待 {Math.Ceiling(wait.TotalSeconds):0} 秒");
+            await Task.Delay(wait, _time, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Rebuilds the connection and tells the model where things stand, whether or not the server remembers the session.</summary>
+    private async Task ResyncAsync(string why, CancellationToken ct)
+    {
+        status?.Invoke("重新連線：" + why);
+        var resumed = await client.ConnectAsync(ct).ConfigureAwait(false);
+        _resyncs++;
+        _guard = _last;
+        _frame = screen.Capture();
+        await PaceAsync(ct).ConfigureAwait(false);
+        client.SendTurn(Recap(resumed), _frame.Jpeg);
+        status?.Invoke(resumed ? "已續接原本的對話" : "已用本機紀錄建立新對話");
+    }
+
+    private string Recap(bool resumed)
+    {
+        var text = new StringBuilder(resumed ? "連線已恢復。" : "連線已重新建立，先前的對話不存在。");
+        if (_performed.Count == 0) text.Append("目前還沒有執行任何動作。");
+        else
+        {
+            text.Append($"到目前為止已執行 {_performed.Count} 個動作，不要重複執行。最近的動作：\n");
+            foreach (var p in _performed.TakeLast(10)) text.Append("- ").Append(p).Append('\n');
+            text.Append("最後一個動作的結果：").Append(_lastOutcome).Append('\n');
+        }
+        return text.Append("附上目前的螢幕，請依它判斷進度並呼叫下一個工具。").ToString();
+    }
+
+    private RunResult End(RunStatus s, string summary) => new(s, summary, _steps, _resyncs);
+}

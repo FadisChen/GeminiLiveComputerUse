@@ -1,0 +1,79 @@
+# LiveAgent 決定與實測
+
+## 決定（2026-12-22）
+
+| 決定 | 理由 | 重新考慮的條件 |
+|---|---|---|
+| 模型用 `gemini-4-live`，ID 為設定項 | 免費層 RPM／RPD「Not set」；`gemini-live-1` 只有 5 RPM、20 RPD | `gemini-live-1` 免費額度提高，或改用付費層 |
+| 視覺為主＋UIA 輔助 | 可操作自繪 UI；UIA 提供點擊校正與安全判斷 | `grounding` 未達標 |
+| 只用文字下指令 | 先驗證操作能力；語音約 25 tokens／秒 | M2 通過 |
+| 先 Console 後 WPF | 實測不過時不浪費介面的工 | M2 通過 |
+| C#／.NET 10 | 可重用 Deskmate 的執行器與 Live 連線程式 | — |
+| 自訂座標工具，不用 `computer_use` | 官方支援清單沒有任何 Live 模型 | 清單加入 Live 模型 |
+| MINIMAL thinking＋`BLOCKING` | LOW 以上只支援 `NON_BLOCKING`，難以保證一次一步 | 步驟判斷能力不足 |
+| 程式複製進本專案，不跨 repo 參考 | 兩邊各自演進 | — |
+| 程式先完成 M0～M2，實測延後 | 使用者 2026-12-22 無法設定金鑰，要求先完整開發 | — |
+| Key 可用 DPAPI 儲存 | 使用者無法設定環境變數；不取用 WinAgent 已存的 Key | — |
+| 點擊用真實滑鼠，不用 UIA Invoke | 點的位置就是模型看到的位置，自繪 UI 也適用 | 滑鼠點擊不穩定 |
+| M3（WPF）未做 | 先前決定 M2 驗收後再確認範圍 | M2 通過 |
+
+## 重用來源
+
+`d:\SideProject\Deskmate\WinNet\src`（比 `WinAgent/` 新）：
+
+| 檔案 | 用途 |
+|---|---|
+| `Deskmate.Core/Live/{WebSocketLiveTransport,Transport}.cs` | 連線；傳送佇列上限 256 KB 需依影格大小調整 |
+| `Deskmate.Core/Live/{LiveProtocol,LiveSession}.cs` | 參考 setup、續接、goAway；不整檔搬 |
+| `Deskmate.Windows/Automation/*` | 執行動作、擷取、Esc hook；新增座標點擊與 hit-test |
+| `Deskmate.Windows/Platform/ScreenVision.cs` | 畫面變化偵測 |
+| `Deskmate.Automation/Core/Agent/{AgentAction,SafetyPolicy}.cs` | 動作驗證與風險字詞 |
+
+## 官方文件查到的限制（2026-12-22，經摘要工具讀取）
+
+| 項目 | 數值 |
+|---|---|
+| 免費層 | TPM 65,000；RPM／RPD「Not set」；並行 session 數未載明 |
+| 影像 | JPEG／PNG，最高 1 FPS；每張 70（low／medium）或 280（high）tokens，API 參考頁另寫 64／256 |
+| session 長度 | 影音未壓縮 2 分鐘；開壓縮後不限 |
+| 連線壽命 | 約 60 分鐘，約 57 分鐘送 `goAway` |
+| 續接 handle | 最後一次連線結束後 2 小時內有效；工具執行或生成中不可續接 |
+| 閒置 | 120 秒沒有 client 訊息以 1008 關閉 |
+| 壓縮預設 | trigger 為 context 的 80%，target 為 trigger 的一半 |
+| 計費 | 每回合重算整個 context |
+| 回應 | 只能 AUDIO |
+| 順序 | `realtimeInput` 與其他訊息之間不保證順序 |
+
+來源：
+[rate-limits](https://aistudio.google.com/docs/rate-limits)、
+[模型頁](https://aistudio.google.com/docs/models/gemini-4-live.md)、
+[session-management](https://aistudio.google.com/docs/live-api/session-management.md)、
+[capabilities](https://aistudio.google.com/docs/live-api/capabilities.md)、
+[Live API 參考](https://aistudio.google.com/api-reference/live)、
+[media-resolution](https://aistudio.google.com/docs/media-resolution)、
+[best-practices](https://aistudio.google.com/docs/live-api/best-practices.md)、
+[computer-use](https://aistudio.google.com/docs/computer-use.md)
+
+## 已知問題與風險
+
+| 問題 | 影響 |
+|---|---|
+| 模型在桌面畫面的座標準確度沒有官方數據 | 可能不可行，M0 驗證 |
+| TPM 是否重算歷史未載明 | 若重算，平均 context 12K 時約 5 回合／分鐘 |
+| 壓縮與續接不增加 TPM | 長任務的速度受額度限制 |
+| 影像最高 1 FPS | 快速變化或動畫會漏看 |
+| 免費層內容用於改進 Google 產品 | 畫面上的資料會被送出，首次執行須告知 |
+| Deskmate 曾在約 110～140 秒閒置時斷線 | 需心跳影格與續接 |
+| 額度計算方式未知 | 預設以每回合完整 context 計算、上限 60,000／分鐘，可能過度等待 |
+| BLOCKING 工具等待中能否送心跳影格未載明 | 長時間等待確認可能斷線，由續接處理 |
+| UIA 名稱與模型描述語言不同時會要求確認 | 英文程式的確認次數較多 |
+| 無法確認焦點是輸入欄位時會要求確認 | 小算盤、部分文件編輯區每次輸入都可能詢問 |
+| 選單展開時跳出確認框，選單會因失去焦點而收起 | 該動作會被判定畫面已改變而不執行，可能重複詢問 |
+
+## 實測結果
+
+| 日期 | 項目 | 結果 |
+|---|---|---|
+| 2026-12-22 | 單元測試（含本機 WebSocket 伺服器） | 通過 |
+| 2026-12-22 | 電腦鎖定時可測的部分：測試視窗建立、確認框於停止時關閉、Esc 監看、Key 加密 | 通過 |
+| — | `selftest`、四項 `probe`、M1、M2 | 未執行 |

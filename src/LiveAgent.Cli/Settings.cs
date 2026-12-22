@@ -1,0 +1,67 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using LiveAgent.Core.Live;
+using LiveAgent.Windows;
+
+namespace LiveAgent.Cli;
+
+/// <summary>Values the probes measure; %APPDATA%\LiveAgent\settings.json, edited by hand or by a passed probe.</summary>
+public sealed record Settings
+{
+    public string Model { get; init; } = LiveProtocol.DefaultModel;
+    public MediaResolution Resolution { get; init; } = MediaResolution.High;
+    public CaptureArea Area { get; init; } = CaptureArea.Screen;
+    public FrameDelivery Delivery { get; init; } = FrameDelivery.FrameThenResponse;
+    public int MaxWidth { get; init; } = 1440;
+    public int TriggerTokens { get; init; } = 16_000;
+    public int TargetTokens { get; init; } = 8_000;
+    /// <summary>Tokens per minute to stay under; the free tier allows 65,000.</summary>
+    public int TokensPerMinute { get; init; } = 60_000;
+
+    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiveAgent");
+    private static string File_ => Path.Combine(Folder, "settings.json");
+    internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    public static Settings Load()
+    {
+        if (!File.Exists(File_)) return new Settings();
+        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(File_), Json) ?? new Settings(); }
+        catch (JsonException e) { throw new CommandException($"settings.json 格式錯誤：{e.Message}"); }
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(File_, JsonSerializer.Serialize(this, Json));
+        Console.WriteLine($"設定已更新：{File_}");
+    }
+
+    public LiveSetup Setup(string instruction, System.Text.Json.Nodes.JsonArray tools) =>
+        new(Model, instruction, tools, Resolution, TriggerTokens, TargetTokens);
+}
+
+/// <summary>A problem the user can fix; shown without a stack trace.</summary>
+public sealed class CommandException(string message) : Exception(message);
+
+/// <summary>One JSON object per line.</summary>
+public sealed class JsonLog : IDisposable
+{
+    private static readonly JsonSerializerOptions Line = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private readonly StreamWriter _writer;
+    public string FilePath { get; }
+
+    public JsonLog(string folder, string name)
+    {
+        var directory = Path.Combine(Settings.Folder, folder);
+        Directory.CreateDirectory(directory);
+        FilePath = Path.Combine(directory, $"{DateTime.Now:yyyyMMdd-HHmmss}-{name}.jsonl");
+        _writer = new StreamWriter(FilePath) { AutoFlush = true };
+    }
+
+    public void Write(object value)
+    {
+        lock (_writer) _writer.WriteLine(JsonSerializer.Serialize(new { at = DateTimeOffset.Now, data = value }, Line));
+    }
+
+    public void Dispose() => _writer.Dispose();
+}

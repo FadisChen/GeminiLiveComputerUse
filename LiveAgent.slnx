@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/LiveAgent.Core/LiveAgent.Core.csproj" />
+  <Project Path="src/LiveAgent.Windows/LiveAgent.Windows.csproj" />
+  <Project Path="src/LiveAgent.Cli/LiveAgent.Cli.csproj" />
+  <Project Path="tests/LiveAgent.Tests/LiveAgent.Tests.csproj" />
+</Solution>

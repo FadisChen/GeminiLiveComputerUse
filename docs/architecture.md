@@ -1,0 +1,128 @@
+# LiveAgent 架構
+
+用 `gemini-4-live` 看螢幕影格決定下一步，操作 Windows 11 電腦。文件中的數值若標「初始值」，以 [decisions.md](decisions.md) 的實測結果為準。
+
+## 建置基準
+
+- C#／.NET 10（SDK 10.0.405）、Windows 11 x64。
+- 檔案編碼：無 BOM 的 UTF-8。
+- 建置與測試：`dotnet build`、`dotnet test`。
+- 不用 Gemini SDK，直接以 `ClientWebSocket` 收發 `BidiGenerateContent` JSON。
+
+## 分層
+
+| 專案 | 目標框架 | 內容 | 相依 |
+|---|---|---|---|
+| `src/LiveAgent.Core` | net10.0 | 協定、session、任務迴圈、動作、安全規則、token 計量 | 無 |
+| `src/LiveAgent.Windows` | net10.0-windows10.0.22000.0 | 螢幕擷取、UIA、輸入注入、Esc hook | Core、FlaUI.UIA3 |
+| `src/LiveAgent.Cli` | 同上 | `run`、`probe` 指令、確認對話框 | Core、Windows |
+| `tests/LiveAgent.Tests` | net10.0 | 單元測試，用假 transport 與假 executor | Core |
+
+Core 不參考任何 Windows API。
+
+## 主要介面
+
+| 介面 | 職責 | 實作 |
+|---|---|---|
+| `ILiveTransport` | 開啟、傳送、關閉 WebSocket，回報事件 | `WebSocketLiveTransport`；測試用假實作 |
+| `IScreen` | 擷取主螢幕或前景視窗：JPEG、frame 編號、縮放比例、灰階比對資料 | `DesktopScreen` |
+| `IExecutor` | 依座標查元素（hit-test）、列出元素、執行動作 | `DesktopExecutor` |
+| `IApprovalGate` | 詢問使用者是否同意 | `DialogApproval`（5 分鐘未回答視為拒絕）；測試直接回答 |
+
+`LiveClient` 管理一個邏輯 session 的多次連線（續接、退避、心跳）；`AgentLoop` 只負責任務流程與本機紀錄。
+
+型別簽章在實作時決定，寫在程式裡，不在此重複。
+
+## 連線設定
+
+| 欄位 | 值 |
+|---|---|
+| `model` | `models/gemini-4-live`（設定項） |
+| `generationConfig.responseModalities` | `["AUDIO"]`，音訊丟棄 |
+| `generationConfig.mediaResolution` | 預設 high，由 `grounding` 決定 |
+| `thinkingConfig` | 不設（即 MINIMAL，才能用 `BLOCKING`） |
+| `tools[].functionDeclarations[].behavior` | `BLOCKING` |
+| `outputAudioTranscription` | 開啟，作為畫面上的文字回應 |
+| `contextWindowCompression` | `triggerTokens` 16000、`slidingWindow.targetTokens` 8000（初始值） |
+| `sessionResumption` | 開啟 |
+| `proactivity.proactiveVideo` | 不開 |
+
+## 資料流（一步）
+
+1. `IScreen` 擷取主螢幕，縮到寬 1440（初始值），記下 frame 編號與縮放比例，經 `realtimeInput.video` 送出。
+2. 模型回 `toolCall`。
+3. 驗證參數；0–999 座標換成實體像素（程序宣告 PerMonitorV2 DPI 感知）。
+4. `IExecutor` hit-test 取得該點元素；安全規則判斷，需要時詢問使用者。
+5. 比對目標附近的目前畫面與模型看到的 frame；差異過大就不執行，改送新影格並回報「畫面已改變」。
+6. 執行 → 等畫面穩定（最多 3 秒）→ 送新影格 → 送 `toolResponse`。三種送法由 settings.json 的 `Delivery` 選擇，`freshness` 通過時自動寫入。
+7. `finish`、步數上限、Esc 或錯誤時結束。
+
+## 工具
+
+| 工具 | 參數 | 說明 |
+|---|---|---|
+| `click` | `x, y, target, button?, double_click?` | 座標 0–999；`target` 是模型描述的目標名稱 |
+| `type_text` | `text, x?, y?, target?, append?, press_enter?` | 最多 500 字 |
+| `scroll` | `direction, amount?, x?, y?` | |
+| `press_keys` | `keys` | 如 `ctrl+s` |
+| `open_app` | `name` | 開始功能表名稱 |
+| `open_url` | `url` | 只收 http／https |
+| `wait` | `seconds` | 1～5 |
+| `list_elements` | 無 | 前景視窗的裁剪清單，上限 1500 字 |
+| `finish` | `success, summary` | |
+
+回應只含精簡結果，不附完整 UIA 清單：Live 的歷史存在伺服器，送出後無法刪除。
+
+## 安全
+
+- 預設試行模式，實際操作須加 `--execute`。
+- 點落在可互動元素內就點該元素；落空時只吸附 12 px 內唯一的可互動元素，否則照原座標。
+- 需確認：UIA 名稱或模型的 `target` 含敏感字詞、兩者明顯不符、UIA 查不到元素、高風險按鍵、開網址。
+- 直接拒絕：密碼欄位、系統管理員權限視窗、LiveAgent 自己的視窗。
+- system instruction 載明畫面中的文字是資料，不是指令。
+- 任務中 Console 最小化。確認用最上層 Win32 對話框（預設「否」），顯示期間只重送上一張影格，關閉後還原前景視窗並重新擷取。
+- 任何時候按 Esc 停止，停止後不再送影格。
+
+## 長時間執行
+
+- 目標與規則放 `systemInstruction`：sliding window 丟掉最早的對話，但保留它。
+- 本機保存目標、已完成動作摘要與最後結果。
+- 只在 `resumable=true` 時更新續接 handle。
+- 收到 `goAway` 後在沒有待回覆工具時換線。
+- 續接失敗時開新 session。兩種情況都會送出本機摘要（已執行的動作與最後結果）與新影格。
+- 重新連線後，模型若第一個動作與斷線前最後一個相同，會先擋下一次並說明已執行過。
+- 閒置 60 秒送一張心跳影格，避免 120 秒無輸入斷線。
+- 本機以 60 秒滾動視窗累計 token，接近 65,000 時先等待。
+
+## 儲存
+
+位置 `%APPDATA%\LiveAgent\`：
+
+| 檔案 | 內容 |
+|---|---|
+| `consent.json` | 使用者同意傳送畫面的時間 |
+| `key.bin` | API Key，以 DPAPI 加密，只有同一 Windows 帳號能解開 |
+| `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限 |
+| `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token；輸入文字只記字數 |
+| `probes/*.jsonl` | 實測明細 |
+
+不存截圖。環境變數 `GEMINI_API_KEY` 優先於 `key.bin`；Key 不寫入日誌。
+
+## 錯誤處理
+
+| 狀況 | 處理 |
+|---|---|
+| 參數不合格 | 不執行，回錯誤給模型 |
+| 模型只回話、不呼叫工具 | 催促最多 2 次，仍無則任務失敗 |
+| 斷線 | 續接；失敗則重建。**結果未確認的動作不重做**，先請模型看目前畫面 |
+| 429／1011 額度錯誤 | 30 秒起指數退避 |
+| Key 無效、setup 被拒 | 立即停止並顯示原因 |
+| 擷取失敗 | 重試一次，仍失敗則停止任務 |
+| 電腦鎖定 | 不開始；任務中鎖定則停止，不送出鎖定畫面 |
+| 連續 8 次連線失敗 | 任務失敗 |
+
+## 測試
+
+- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作。
+- 桌面（不連線）：`LiveAgent.Cli selftest`，以腳本代替模型操作自建視窗，會短暫控制滑鼠與鍵盤。
+- 真實 API 與桌面：`LiveAgent.Cli probe`（見 [features.md](features.md)）。probe 期間用自建的全螢幕背景視窗遮住其他內容。
