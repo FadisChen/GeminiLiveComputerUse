@@ -1,0 +1,111 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using LiveAgent.Core.Agent;
+using LiveAgent.Windows;
+
+namespace LiveAgent.App;
+
+public partial class MainWindow : Window
+{
+    private readonly KeyStore _keys = new(Path.Combine(Settings.Folder, "key.bin"));
+    private readonly ObservableCollection<StepRecord> _steps = [];
+    private CancellationTokenSource? _running;
+    private bool _closing;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Steps.ItemsSource = _steps;
+        ShowKeyStatus();
+        Goal.Focus();
+    }
+
+    private void ShowKeyStatus()
+    {
+        var fromVariable = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(KeyStore.Variable));
+        KeyStatus.Text = fromVariable ? $"使用環境變數 {KeyStore.Variable}" : _keys.Load() is null ? "尚未設定 API Key" : "API Key 已加密儲存";
+        KeyButton.IsEnabled = !fromVariable;
+    }
+
+    private void OnKey(object sender, RoutedEventArgs e) => AskForKey();
+
+    private void AskForKey()
+    {
+        new KeyWindow(_keys) { Owner = this }.ShowDialog();
+        ShowKeyStatus();
+    }
+
+    private async void OnStart(object sender, RoutedEventArgs e)
+    {
+        try { await RunAsync(); }
+        catch (CommandException x) { Tell(x.Message); }
+        // Whatever went wrong must end up in front of the user, not take the window down with it.
+        catch (Exception x) { Tell("發生未預期的錯誤，任務已停止：" + x.Message); }
+        if (_closing) Close();
+    }
+
+    private void Tell(string text)
+    {
+        if (!_closing) MessageBox.Show(this, text, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private async Task RunAsync()
+    {
+        var goal = Goal.Text.Trim();
+        if (goal.Length == 0) { Goal.Focus(); throw new CommandException("請輸入要完成的事。"); }
+        if (!int.TryParse(MaxSteps.Text, out var maxSteps) || maxSteps < 1) { MaxSteps.Focus(); throw new CommandException("步數上限必須是大於 0 的整數。"); }
+        if (WindowsSetup.Locked()) throw new CommandException("電腦目前已鎖定，請解鎖後再執行。");
+        if (_keys.Load() is null) AskForKey();
+        if (_keys.Load() is not { } key) return;
+        var settings = Settings.Load();
+        if (!Consent.Given)
+        {
+            if (MessageBox.Show(this, Consent.Notice + "\n\n是否同意？", "資料告知", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            Consent.Give();
+        }
+
+        using var stop = _running = new CancellationTokenSource();
+        try
+        {
+            using var escape = new EscapeWatch(stop.Cancel);
+            if (!escape.Active) throw new CommandException("無法啟用 Esc 停止功能，沒有開始。");
+            _steps.Clear();
+            ResultPanel.Visibility = Visibility.Collapsed;
+            Inputs.IsEnabled = KeyButton.IsEnabled = false;
+            using var overlay = new TaskOverlay();
+            // Out of the picture, and the window the user had in front gets the focus back.
+            WindowState = WindowState.Minimized;
+            await Task.Delay(500);
+            overlay.Show();
+            var request = new TaskRequest(goal, Execute.IsChecked == true, maxSteps);
+            // Off this thread: looking at the screen and at accessibility blocks.
+            var outcome = await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
+                s => Dispatcher.BeginInvoke(() => _steps.Add(s)), stop.Token));
+            ResultTitle.Text = (request.Execute ? "" : "試行") + outcome.Title;
+            ResultText.Text = outcome.Result.Summary;
+            ResultNumbers.Text = outcome.Numbers;
+            ResultPanel.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            _running = null;
+            Inputs.IsEnabled = true;
+            ShowKeyStatus();
+            if (!_closing) { WindowState = WindowState.Normal; Activate(); }
+        }
+    }
+
+    /// <summary>A running task is stopped first; the window closes when it has ended.</summary>
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (_running is { } running)
+        {
+            e.Cancel = true;
+            _closing = true;
+            running.Cancel();
+        }
+        base.OnClosing(e);
+    }
+}

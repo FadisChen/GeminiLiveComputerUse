@@ -1,9 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LiveAgent.Core.Live;
-using LiveAgent.Windows;
 
-namespace LiveAgent.Cli;
+namespace LiveAgent.Windows;
 
 /// <summary>Values the probes measure; %APPDATA%\LiveAgent\settings.json, edited by hand or by a passed probe.</summary>
 public sealed record Settings
@@ -29,11 +28,12 @@ public sealed record Settings
         catch (JsonException e) { throw new CommandException($"settings.json 格式錯誤：{e.Message}"); }
     }
 
-    public void Save()
+    /// <summary>Returns the path of the file.</summary>
+    public string Save()
     {
         Directory.CreateDirectory(Folder);
         File.WriteAllText(File_, JsonSerializer.Serialize(this, Json));
-        Console.WriteLine($"設定已更新：{File_}");
+        return File_;
     }
 
     public LiveSetup Setup(string instruction, System.Text.Json.Nodes.JsonArray tools) =>

@@ -1,5 +1,7 @@
 using System.Drawing;
 using System.Text.Json.Nodes;
+using System.Windows.Threading;
+using LiveAgent.App;
 using LiveAgent.Core.Agent;
 using LiveAgent.Core.Live;
 using LiveAgent.Windows;
@@ -88,8 +90,72 @@ internal static class SelfTest
         }
         using (var watch = new EscapeWatch(() => { })) Check("Esc 監看", watch.Active);
 
+        await OverlayAsync(form, executor, screen, Check);
+
         Console.WriteLine(failed == 0 ? "\n全部通過（未連線 Gemini）。" : $"\n{failed} 項失敗。");
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>The bar and the frame must not get in the way of the model, and only the user can answer the bar's question.</summary>
+    private static async Task OverlayAsync(SceneForm form, DesktopExecutor executor, DesktopScreen screen, Action<string, bool, string> check)
+    {
+        TestStage.Front(form);
+        await Task.Delay(500);
+        var before = screen.Capture();
+        TaskOverlay overlay = null!;
+        using var ready = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            overlay = new TaskOverlay();
+            overlay.Show();
+            ready.Set();
+            Dispatcher.Run();
+        }) { IsBackground = true, Name = "Overlay" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait();
+        var ui = Dispatcher.FromThread(thread)!;
+        try
+        {
+            check("小條與光框可從影像排除", overlay.Visible, "");
+            if (!overlay.Visible) return;
+            await Task.Delay(500);
+            (int X, int Y) CentreOf(System.Windows.FrameworkElement e) => ui.Invoke(() =>
+            {
+                var p = e.PointToScreen(new System.Windows.Point(e.ActualWidth / 2, e.ActualHeight / 2));
+                return ((int)p.X, (int)p.Y);
+            });
+            var bar = CentreOf(overlay.Bar.StatusRow);
+            var after = screen.Capture();
+            check("小條與光框不在影像中", FrameDiff.Whole(before, after) < 0.002 && FrameDiff.Around(before, after, bar.X, bar.Y) < 0.02, "");
+            check("小條與光框不搶焦點", before.Foreground == after.Foreground, "");
+            check("小條底下的位置可操作", executor.Resolve(bar.X, bar.Y).Element?.Name != "LiveAgent 狀態" && WindowsSetup.WindowAt(bar.X, bar.Y) != overlay.Bar.Handle, "");
+            var wrong = form.Targets.Where(t =>
+            {
+                var b = form.Bounds_(t.Control);
+                return executor.Resolve(b.X + b.Width / 2, b.Y + b.Height / 2).Element is not { Interactive: true };
+            }).Select(t => t.Description).ToList();
+            check("顯示光框時仍查得到 20 個控制項", wrong.Count == 0, string.Join("；", wrong));
+
+            var question = overlay.ApproveAsync("自我檢查（會自動回答）", "測試模擬按鍵與滑鼠按鈕", default);
+            await Task.Delay(1000);
+            await executor.ExecuteAsync(new PressKeysAction("f8"), null, default);
+            await Task.Delay(300);
+            check("模擬的 F8 不能同意", !question.IsCompleted, "");
+            var asking = screen.Capture();
+            check("確認問題不在影像中", FrameDiff.Whole(before, asking) < 0.002, "");
+            var no = CentreOf(overlay.Bar.NoButton);
+            await executor.ExecuteAsync(new ClickAction(new Core.Agent.Point(0, 0, "拒絕"), false, false), new Target(no.X, no.Y, null), default);
+            var answered = await Task.WhenAny(question, Task.Delay(3000)) == question;
+            check("用滑鼠按「拒絕」", answered && !await question, "");
+            check("回答後焦點不變", screen.Capture().Foreground == before.Foreground, "");
+        }
+        finally
+        {
+            ui.Invoke(overlay.Dispose);
+            ui.InvokeShutdown();
+            thread.Join(2000);
+        }
     }
 
     /// <summary>Answers every input with the next scripted tool call.</summary>

@@ -18,6 +18,9 @@ $la = "src\LiveAgent.Cli\bin\Debug\net10.0-windows10.0.22000.0\LiveAgent.Cli.exe
 # 或用 & $la probe all 依序執行 3～6，遇到未通過就停，最後印出結果摘要
 & $la run "在小算盤計算 123*456"             # 7. 試行，不操作電腦
 & $la run "在小算盤計算 123*456" --execute   # 8. 實際操作
+
+# 視窗版：功能相同，確認時按 F8 同意、F9 拒絕
+& "src\LiveAgent.App\bin\Debug\net10.0-windows10.0.22000.0\LiveAgent.App.exe"
 ```
 
 實測失敗時，請保留 `%APPDATA%\LiveAgent\probes\` 的紀錄檔：內含完整的收發訊息（影像、聲音與續接代碼已移除，不含 API Key）。

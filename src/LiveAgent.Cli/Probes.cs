@@ -167,7 +167,7 @@ internal sealed class Probes(string key, Settings settings)
             }
         static bool Passes((Settings, double Raw, double Snapped) r) => r is { Raw: >= 0.8, Snapped: >= 0.95 };
         var passed = Passes(best!.Value);
-        if (passed) best.Value.Settings.Save();
+        if (passed) Say("設定已更新：" + best.Value.Settings.Save());
         return passed;
     }
 
@@ -246,7 +246,7 @@ internal sealed class Probes(string key, Settings settings)
             Result($"{delivery}：正確 {right}/{rounds}，讀到舊數字 {stale}{(problem is null ? "" : "，中斷：" + problem)}");
             if (right == rounds) winner ??= delivery;
         }
-        if (winner is { } w) (settings with { Delivery = w }).Save();
+        if (winner is { } w) Say("設定已更新：" + (settings with { Delivery = w }).Save());
         return winner is not null;
     }
 

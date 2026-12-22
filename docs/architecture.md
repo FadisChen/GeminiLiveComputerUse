@@ -14,8 +14,9 @@
 | 專案 | 目標框架 | 內容 | 相依 |
 |---|---|---|---|
 | `src/LiveAgent.Core` | net10.0 | 協定、session、任務迴圈、動作、安全規則、token 計量 | 無 |
-| `src/LiveAgent.Windows` | net10.0-windows10.0.22000.0 | 螢幕擷取、UIA、輸入注入、Esc hook | Core、FlaUI.UIA3 |
-| `src/LiveAgent.Cli` | 同上 | `run`、`probe` 指令、確認對話框 | Core、Windows |
+| `src/LiveAgent.Windows` | net10.0-windows10.0.22000.0 | 螢幕擷取、UIA、輸入注入、鍵盤 hook、設定與紀錄、任務組裝（`TaskRunner`） | Core、FlaUI.UIA3 |
+| `src/LiveAgent.Cli` | 同上 | `run`、`probe`、`selftest` 指令 | Core、Windows、App（只供 `selftest` 檢查小條與光框） |
+| `src/LiveAgent.App` | 同上 | WPF 主視窗、浮動小條、光框 | Core、Windows |
 | `tests/LiveAgent.Tests` | net10.0 | 單元測試，用假 transport 與假 executor | Core |
 
 Core 不參考任何 Windows API。
@@ -27,7 +28,7 @@ Core 不參考任何 Windows API。
 | `ILiveTransport` | 開啟、傳送、關閉 WebSocket，回報事件 | `WebSocketLiveTransport`；測試用假實作 |
 | `IScreen` | 擷取主螢幕或前景視窗：JPEG、frame 編號、縮放比例、灰階比對資料 | `DesktopScreen` |
 | `IExecutor` | 依座標查元素（hit-test）、列出元素、執行動作 | `DesktopExecutor` |
-| `IApprovalGate` | 詢問使用者是否同意 | `DialogApproval`（5 分鐘未回答視為拒絕）；測試直接回答 |
+| `IApprovalGate` | 詢問使用者是否同意 | `DialogApproval`（Console）、`TaskOverlay`（WPF）；都是 5 分鐘未回答視為拒絕；測試直接回答 |
 
 `LiveClient` 管理一個邏輯 session 的多次連線（續接、退避、心跳）；`AgentLoop` 只負責任務流程與本機紀錄。
 
@@ -75,12 +76,13 @@ Core 不參考任何 Windows API。
 
 ## 安全
 
-- 預設試行模式，實際操作須加 `--execute`。
+- 預設試行模式，實際操作須加 `--execute`（WPF 為勾選「實際操作電腦」，不記住）。
 - 點落在可互動元素內就點該元素；落空時只吸附 12 px 內唯一的可互動元素，否則照原座標。
 - 需確認：UIA 名稱或模型的 `target` 含敏感字詞、兩者明顯不符、UIA 查不到元素、高風險按鍵、開網址。
 - 直接拒絕：密碼欄位、系統管理員權限視窗、LiveAgent 自己的視窗。
 - system instruction 載明畫面中的文字是資料，不是指令。
-- 任務中 Console 最小化。確認用最上層 Win32 對話框（預設「否」），顯示期間只重送上一張影格，關閉後還原前景視窗並重新擷取。
+- Console 版：任務中 Console 最小化。確認用最上層 Win32 對話框（預設「否」），顯示期間只重送上一張影格，關閉後還原前景視窗並重新擷取。
+- WPF 版：在小條上確認，不搶焦點。F8／F9 由獨立執行緒的鍵盤 hook 接收，只在等待確認時攔截，忽略注入的按鍵。小條平時滑鼠穿透，只有等待確認時可點。
 - 任何時候按 Esc 停止，停止後不再送影格。
 
 ## 長時間執行
@@ -123,6 +125,6 @@ Core 不參考任何 Windows API。
 
 ## 測試
 
-- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作、token 實測的推論、實測紀錄的遮蔽。
+- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作、token 實測的推論、實測紀錄的遮蔽、確認按鍵的判斷。
 - 桌面（不連線）：`LiveAgent.Cli selftest`，以腳本代替模型操作自建視窗，會短暫控制滑鼠與鍵盤。
 - 真實 API 與桌面：`LiveAgent.Cli probe`（見 [features.md](features.md)）。probe 期間用自建的全螢幕背景視窗遮住其他內容。

@@ -4,5 +4,9 @@
     <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../LiveAgent.Windows/LiveAgent.Windows.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LiveAgent.Windows/LiveAgent.Windows.csproj" />
+    <!-- Only for "selftest", which checks the bar and the frame. -->
+    <ProjectReference Include="../LiveAgent.App/LiveAgent.App.csproj" />
+  </ItemGroup>
 </Project>

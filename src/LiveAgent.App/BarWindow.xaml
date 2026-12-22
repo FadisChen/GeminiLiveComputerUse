@@ -1,0 +1,45 @@
+<Window x:Class="LiveAgent.App.BarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LiveAgent 狀態" Width="560" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="True" Left="0" Top="0"
+        FontFamily="Microsoft JhengHei UI" FontSize="14" Foreground="White">
+    <Border Background="#F0202228" BorderBrush="#FFB300" BorderThickness="1" CornerRadius="8" Padding="16,10">
+        <StackPanel>
+            <DockPanel x:Name="StatusRow">
+                <TextBlock DockPanel.Dock="Right" Text="Esc 停止" Foreground="#FFC94D" Margin="16,0,0,0" />
+                <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Text="準備中" />
+            </DockPanel>
+            <StackPanel x:Name="Question" Visibility="Collapsed">
+                <TextBlock Text="要執行這個動作嗎？" FontWeight="SemiBold" FontSize="16" Foreground="#FFC94D" />
+                <TextBlock x:Name="ActionText" TextWrapping="Wrap" MaxHeight="120" TextTrimming="CharacterEllipsis" Margin="0,8,0,0" />
+                <TextBlock x:Name="ReasonText" TextWrapping="Wrap" MaxHeight="80" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" Foreground="#C8CAD0" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,2">
+                    <StackPanel.Resources>
+                        <!-- Never focusable: taking the focus would close an open menu in the app below. -->
+                        <Style TargetType="Button">
+                            <Setter Property="Focusable" Value="False" />
+                            <Setter Property="Foreground" Value="White" />
+                            <Setter Property="Background" Value="#3C3F48" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="5" Padding="18,7">
+                                            <ContentPresenter HorizontalAlignment="Center" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.85" /></Trigger>
+                                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.7" /></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </StackPanel.Resources>
+                    <Button x:Name="NoButton" Content="拒絕並停止（F9）" />
+                    <Button x:Name="YesButton" Content="同意（F8）" Margin="8,0,0,0" Background="#FFB300" Foreground="#202228" />
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

@@ -1,0 +1,54 @@
+<Window x:Class="LiveAgent.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LiveAgent" Width="640" Height="680" MinWidth="480" MinHeight="480"
+        WindowStartupLocation="CenterScreen" FontFamily="Microsoft JhengHei UI">
+    <DockPanel Margin="20">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button x:Name="KeyButton" DockPanel.Dock="Right" Content="設定 API Key…" Click="OnKey" />
+            <TextBlock x:Name="KeyStatus" VerticalAlignment="Center" Opacity="0.7" TextWrapping="Wrap" />
+        </DockPanel>
+
+        <StackPanel DockPanel.Dock="Top" x:Name="Inputs">
+            <Label Content="要完成什麼？(_G)" Target="{Binding ElementName=Goal}" Padding="0,0,0,6" />
+            <TextBox x:Name="Goal" AcceptsReturn="True" TextWrapping="Wrap" MinLines="3" MaxLines="6" MaxLength="2000"
+                     VerticalScrollBarVisibility="Auto" AutomationProperties.HelpText="例如：在小算盤計算 123*456" />
+            <DockPanel Margin="0,12,0,0">
+                <Button x:Name="StartButton" DockPanel.Dock="Right" Content="開始" MinWidth="96" Click="OnStart"
+                        Style="{DynamicResource AccentButtonStyle}" />
+                <CheckBox x:Name="Execute" Content="實際操作電腦(_E)" VerticalAlignment="Center"
+                          ToolTip="未勾選時為試行：只規劃步驟，不操作電腦" />
+                <Label Content="步數上限(_M)" Target="{Binding ElementName=MaxSteps}" VerticalAlignment="Center" Margin="20,0,6,0" Padding="0" />
+                <TextBox x:Name="MaxSteps" Text="30" Width="64" MaxLength="4" VerticalAlignment="Center" HorizontalAlignment="Left" />
+            </DockPanel>
+            <TextBlock Margin="0,8,0,0" Opacity="0.7" TextWrapping="Wrap"
+                       Text="未勾選「實際操作電腦」時只規劃步驟。任務中請不要操作電腦，按 Esc 停止。" />
+        </StackPanel>
+
+        <Border x:Name="ResultPanel" DockPanel.Dock="Top" Margin="0,16,0,0" Padding="14,12" CornerRadius="6"
+                BorderThickness="1" BorderBrush="#408080A0" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="ResultTitle" FontWeight="SemiBold" FontSize="15" />
+                <TextBox x:Name="ResultText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" Margin="0,4,0,0"
+                         TextWrapping="Wrap" MaxLines="8" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="結果" />
+                <TextBox x:Name="ResultNumbers" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" Margin="0,6,0,0"
+                         TextWrapping="Wrap" Opacity="0.7" FontSize="12" AutomationProperties.Name="統計" />
+            </StackPanel>
+        </Border>
+
+        <ListBox x:Name="Steps" Margin="0,16,0,0" HorizontalContentAlignment="Stretch" AutomationProperties.Name="步驟紀錄"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Margin="0,2">
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Step}" Width="32" Opacity="0.7" />
+                        <StackPanel>
+                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Outcome}" TextWrapping="Wrap" Opacity="0.7" FontSize="12" MaxHeight="54" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

@@ -70,16 +70,11 @@ string RequireKey() => keys.Load() ?? throw new CommandException("找不到 API 
 
 void RequireConsent()
 {
-    var file = Path.Combine(Settings.Folder, "consent.json");
-    if (File.Exists(file)) return;
-    Console.WriteLine("""
-        執行期間會持續擷取主螢幕畫面並傳給 Google Gemini。
-        使用免費層時，Google 會用這些內容改進產品，也可能由人工審閱。請先關閉含有個人或機密資料的視窗。
-        """);
+    if (Consent.Given) return;
+    Console.WriteLine(Consent.Notice);
     Console.Write("輸入 yes 表示同意：");
     if (!string.Equals(Console.ReadLine()?.Trim(), "yes", StringComparison.OrdinalIgnoreCase)) throw new CommandException("未同意，沒有擷取任何畫面。");
-    Directory.CreateDirectory(Settings.Folder);
-    File.WriteAllText(file, $$"""{"agreedAt":"{{DateTimeOffset.Now:O}}"}""");
+    Consent.Give();
 }
 
 async Task<int> ProbeAsync(string name)
@@ -123,29 +118,13 @@ async Task<int> RunAsync(string goal, string[] options)
     using var stop = new CancellationTokenSource();
     using var escape = new EscapeWatch(stop.Cancel);
     if (!escape.Active) throw new CommandException("無法啟用 Esc 停止功能，沒有開始。");
-    using var log = new JsonLog("runs", "run");
-    using var executor = new DesktopExecutor();
-    var meter = new TokenMeter(settings.TokensPerMinute);
     void Status(string text) => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {text}");
 
     Console.WriteLine(execute ? "實際操作模式。按 Esc 停止。" : "試行模式：只規劃，不操作電腦。按 Esc 停止。");
-    RunResult result;
-    await using (var client = new LiveClient(() => new WebSocketLiveTransport(), key,
-        settings.Setup(AgentPrompt.Instruction(goal, !execute), AgentPrompt.Tools()), log: Status))
+    TaskOutcome outcome;
     using (new HiddenConsole())
-    {
-        var loop = new AgentLoop(client, new DesktopScreen(settings.Area, settings.MaxWidth), executor, new DialogApproval(), meter,
-            new AgentOptions { DryRun = !execute, MaxSteps = maxSteps, Delivery = settings.Delivery }, status: Status,
-            onStep: s =>
-            {
-                Status($"第 {s.Step} 步 {s.Description} → {s.Outcome}");
-                // The typed text is left out; so is the outcome of listing, which is screen content.
-                log.Write(new { s.Step, action = s.Log, s.Performed, s.Element, s.ContextTokens, s.TokensPerMinute });
-            });
-        result = await loop.RunAsync(stop.Token);
-    }
-    log.Write(new { status = result.Status.ToString(), result.Steps, result.Resyncs, meter.Total });
-    Console.WriteLine($"\n{result.Status switch { RunStatus.Done => "完成", RunStatus.Failed => "未完成", _ => "已停止" }}：{result.Summary}");
-    Console.WriteLine($"步數 {result.Steps}，重新連線 {result.Resyncs} 次，累計 {meter.Total:N0} tokens。紀錄：{log.FilePath}");
-    return result.Status == RunStatus.Done ? 0 : 1;
+        outcome = await TaskRunner.RunAsync(new TaskRequest(goal, execute, maxSteps), key, settings, new DialogApproval(), Status,
+            s => Status($"第 {s.Step} 步 {s.Description} → {s.Outcome}"), stop.Token);
+    Console.WriteLine("\n" + outcome.Describe());
+    return outcome.Result.Status == RunStatus.Done ? 0 : 1;
 }
