@@ -36,6 +36,8 @@ public interface IApprovalGate
 {
     /// <summary>Asks the user; the window that was in front is back in front when this returns.</summary>
     Task<bool> ApproveAsync(string description, string reason, CancellationToken ct);
+    /// <summary>Asks whether a long task may take <paramref name="more"/> further steps. No answer counts as no.</summary>
+    Task<bool> ContinueAsync(int steps, int more, CancellationToken ct);
 }
 
 public sealed class ScreenUnavailableException(string message, Exception? inner = null) : Exception(message, inner);

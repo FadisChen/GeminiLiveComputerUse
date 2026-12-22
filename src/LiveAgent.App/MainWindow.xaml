@@ -1,7 +1,7 @@
 <Window x:Class="LiveAgent.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LiveAgent" Width="640" Height="680" MinWidth="480" MinHeight="480"
+        Title="LiveAgent" Width="640" Height="680" MinWidth="520" MinHeight="480"
         WindowStartupLocation="CenterScreen" FontFamily="Microsoft JhengHei UI">
     <DockPanel Margin="20">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
@@ -18,8 +18,8 @@
                         Style="{DynamicResource AccentButtonStyle}" />
                 <CheckBox x:Name="Execute" Content="實際操作電腦(_E)" VerticalAlignment="Center"
                           ToolTip="未勾選時為試行：只規劃步驟，不操作電腦" />
-                <Label Content="步數上限(_M)" Target="{Binding ElementName=MaxSteps}" VerticalAlignment="Center" Margin="20,0,6,0" Padding="0" />
-                <TextBox x:Name="MaxSteps" Text="30" Width="64" MaxLength="4" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                <Label Content="每幾步詢問一次(_M)" Target="{Binding ElementName=MaxSteps}" VerticalAlignment="Center" Margin="20,0,6,0" Padding="0" />
+                <TextBox x:Name="MaxSteps" Text="100" ToolTip="執行到這個步數時，詢問是否繼續" Width="64" MaxLength="4" VerticalAlignment="Center" HorizontalAlignment="Left" />
             </DockPanel>
             <TextBlock Margin="0,8,0,0" Opacity="0.7" TextWrapping="Wrap"
                        Text="未勾選「實際操作電腦」時只規劃步驟。任務中請不要操作電腦，按 Esc 停止。" />

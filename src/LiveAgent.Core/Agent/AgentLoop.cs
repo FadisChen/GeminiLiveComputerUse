@@ -11,7 +11,8 @@ public sealed record RunResult(RunStatus Status, string Summary, int Steps, int 
 public sealed record AgentOptions
 {
     public bool DryRun { get; init; } = true;
-    public int MaxSteps { get; init; } = 30;
+    /// <summary>After this many steps the user is asked whether to go on, and again after as many more.</summary>
+    public int MaxSteps { get; init; } = 100;
     public FrameDelivery Delivery { get; init; } = FrameDelivery.FrameThenResponse;
     public TimeSpan ReplyTimeout { get; init; } = TimeSpan.FromSeconds(45);
     /// <summary>First pause after an action; then the screen is polled until it stops changing.</summary>
@@ -34,19 +35,26 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
 {
     private const double StaleShare = 0.15;
     private const double SettledShare = 0.002;
+    private const double CompressedShare = 0.75;
     private const int MaxNudges = 2;
+    private const int MaxNotes = 300;
     private static readonly TimeSpan TurnGrace = TimeSpan.FromSeconds(5);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly List<string> _performed = [];
+    private readonly ProgressWatch _progress = new();
+    private int _limit = options.MaxSteps;
     private Frame _frame = null!;
     private AgentAction? _last;
     private AgentAction? _guard;
     private string? _lastOutcome;
+    private string? _notes;
+    private int _lastPrompt;
+    private bool _forgot;
     private int _steps;
     private int _resyncs;
 
-    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null);
+    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null, bool ConnectionFault = false);
 
     public async Task<RunResult> RunAsync(CancellationToken ct)
     {
@@ -93,7 +101,16 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             }
 
             var message = inbound.Message;
-            if (message.Usage is { } usage) meter.Record(inbound.Epoch, usage);
+            if (message.Usage is { } usage)
+            {
+                meter.Record(inbound.Epoch, usage);
+                // The context only ever grows, except when the server drops its oldest part.
+                if (usage.Prompt > 0)
+                {
+                    if (usage.Prompt < _lastPrompt * CompressedShare) _forgot = true;
+                    _lastPrompt = usage.Prompt;
+                }
+            }
             if (!string.IsNullOrWhiteSpace(message.Transcript)) status?.Invoke("模型：" + message.Transcript.Trim());
             if (message.ToolCalls.Count > 0)
             {
@@ -112,12 +129,21 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         if (parsed.Action is FinishAction finish)
             return End(finish.Success ? RunStatus.Done : RunStatus.Failed, (options.DryRun ? "【試行】" : "") + finish.Summary);
 
+        if (call.Args["progress"]?.ToString().ReplaceLineEndings(" ").Trim() is { Length: > 0 } notes)
+            _notes = notes.Length > MaxNotes ? notes[..MaxNotes] : notes;
         var before = _frame;
         Outcome outcome;
         if (parsed.Action is not { } action) outcome = new(parsed.Error!, false, false);
         else
         {
-            if (_steps >= options.MaxSteps) return End(RunStatus.Failed, $"已達 {options.MaxSteps} 步上限，任務未完成。");
+            if (_steps >= _limit)
+            {
+                status?.Invoke($"已執行 {_steps} 步，等待你決定是否繼續");
+                if (!await approvals.ContinueAsync(_steps, options.MaxSteps, ct).ConfigureAwait(false))
+                    return End(RunStatus.Cancelled, $"已執行 {_steps} 步，沒有選擇繼續，任務未完成。");
+                _limit += options.MaxSteps;
+                await Task.Delay(options.AfterApproval, _time, ct).ConfigureAwait(false);
+            }
             _steps++;
             var (result, element) = await StepAsync(call, action, ct).ConfigureAwait(false);
             outcome = result;
@@ -132,6 +158,11 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         }
 
         if (outcome.Performed) await SettleAsync(ct).ConfigureAwait(false);
+        // Nothing changes in a dry run, except that requests can still make no sense.
+        // A step lost to the connection says nothing about the task.
+        bool? changed = outcome.ConnectionFault || (options.DryRun && outcome.Ok) ? null : outcome.Performed && ProgressWatch.Changed(before, _frame);
+        if (_progress.After(parsed.Action, changed) is { } stuck)
+            return End(RunStatus.Failed, $"{stuck}，任務停止。最後的結果：{outcome.Message}");
         // The call cannot be answered on a connection that is gone or going: the result travels in the resync instead.
         if (!client.Connected || client.GoAway)
         {
@@ -142,6 +173,12 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         var answers = new List<(ToolCall, JsonObject)> { (call, response) };
         foreach (var extra in calls.Skip(1))
             answers.Add((extra, new JsonObject { ["error"] = "一次只能執行一個動作，這個動作沒有執行。" }));
+        if (_forgot)
+        {
+            _forgot = false;
+            status?.Invoke("較早的對話已被壓縮，附上進度摘要");
+            response["reminder"] = "較早的對話已被移除。" + History();
+        }
         await PaceAsync(ct).ConfigureAwait(false);
         client.SendToolResponse(answers, _frame.Id != before.Id ? _frame.Jpeg : null, options.Delivery);
         return null;
@@ -154,7 +191,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         {
             _guard = null;
             if (!action.Repeatable && SameAs(done, action))
-                return (new("這個動作在重新連線前已經執行過，沒有再次執行。請看最新影像確認結果；如果真的需要再做一次，請再呼叫一次。", false, false), null);
+                return (new("這個動作在重新連線前已經執行過，沒有再次執行。請看最新影像確認結果；如果真的需要再做一次，請再呼叫一次。", false, false, ConnectionFault: true), null);
         }
 
         Target? target = null;
@@ -185,7 +222,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             return (new("畫面在決定後已經改變，動作沒有執行。請依最新影像重新判斷。", false, false), element);
         }
         if (client.IsCancelled(call.Id)) return (new("這個呼叫已被取消，沒有執行。", false, false), element);
-        if (!client.Connected) return (new("連線中斷，動作沒有執行。", false, false), element);
+        if (!client.Connected) return (new("連線中斷，動作沒有執行。", false, false, ConnectionFault: true), element);
         ct.ThrowIfCancellationRequested();
         status?.Invoke("正在：" + action.Describe());
         var result = await executor.ExecuteAsync(action, target, ct).ConfigureAwait(false);
@@ -200,7 +237,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         _ => _frame.Foreground != now.Foreground,
     };
 
-    private static bool SameAs(AgentAction done, AgentAction next) => (done, next) switch
+    internal static bool SameAs(AgentAction done, AgentAction next) => (done, next) switch
     {
         // The model never hits the same pixel twice.
         (ClickAction a, ClickAction b) => a.Right == b.Right && a.Double == b.Double && Near(a.Target, b.Target),
@@ -243,15 +280,20 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         var resumed = await client.ConnectAsync(ct).ConfigureAwait(false);
         _resyncs++;
         _guard = _last;
+        (_lastPrompt, _forgot) = (0, false); // the recap below covers it
         _frame = screen.Capture();
         await PaceAsync(ct).ConfigureAwait(false);
         client.SendTurn(Recap(resumed), _frame.Jpeg);
         status?.Invoke(resumed ? "已續接原本的對話" : "已用本機紀錄建立新對話");
     }
 
-    private string Recap(bool resumed)
+    private string Recap(bool resumed) =>
+        (resumed ? "連線已恢復。" : "連線已重新建立，先前的對話不存在。") + History() + "附上目前的螢幕，請依它判斷進度並呼叫下一個工具。";
+
+    /// <summary>What must not be forgotten when the server's memory of the conversation is gone.</summary>
+    private string History()
     {
-        var text = new StringBuilder(resumed ? "連線已恢復。" : "連線已重新建立，先前的對話不存在。");
+        var text = new StringBuilder();
         if (_performed.Count == 0) text.Append("目前還沒有執行任何動作。");
         else
         {
@@ -259,7 +301,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             foreach (var p in _performed.TakeLast(10)) text.Append("- ").Append(p).Append('\n');
             text.Append("最後一個動作的結果：").Append(_lastOutcome).Append('\n');
         }
-        return text.Append("附上目前的螢幕，請依它判斷進度並呼叫下一個工具。").ToString();
+        if (_notes is not null) text.Append("你先前記下的進度：").Append(_notes).Append('\n');
+        return text.ToString();
     }
 
     private RunResult End(RunStatus s, string summary) => new(s, summary, _steps, _resyncs);

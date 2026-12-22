@@ -11,7 +11,7 @@
                 <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Text="準備中" />
             </DockPanel>
             <StackPanel x:Name="Question" Visibility="Collapsed">
-                <TextBlock Text="要執行這個動作嗎？" FontWeight="SemiBold" FontSize="16" Foreground="#FFC94D" />
+                <TextBlock x:Name="QuestionTitle" FontWeight="SemiBold" FontSize="16" Foreground="#FFC94D" />
                 <TextBlock x:Name="ActionText" TextWrapping="Wrap" MaxHeight="120" TextTrimming="CharacterEllipsis" Margin="0,8,0,0" />
                 <TextBlock x:Name="ReasonText" TextWrapping="Wrap" MaxHeight="80" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" Foreground="#C8CAD0" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,2">

@@ -80,6 +80,9 @@ internal sealed class FakeDesktop : IScreen, IExecutor, IApprovalGate
         return Task.FromResult(ActionResult.Done("好"));
     }
 
+    public Queue<bool> Continue { get; } = new();
+    public Task<bool> ContinueAsync(int steps, int more, CancellationToken ct) => Task.FromResult(Continue.Dequeue());
+
     public Task<bool> ApproveAsync(string description, string reason, CancellationToken ct)
     {
         Asked.Add(description);

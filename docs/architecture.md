@@ -28,7 +28,7 @@ Core 不參考任何 Windows API。
 | `ILiveTransport` | 開啟、傳送、關閉 WebSocket，回報事件 | `WebSocketLiveTransport`；測試用假實作 |
 | `IScreen` | 擷取主螢幕或前景視窗：JPEG、frame 編號、縮放比例、灰階比對資料 | `DesktopScreen` |
 | `IExecutor` | 依座標查元素（hit-test）、列出元素、執行動作 | `DesktopExecutor` |
-| `IApprovalGate` | 詢問使用者是否同意 | `DialogApproval`（Console）、`TaskOverlay`（WPF）；都是 5 分鐘未回答視為拒絕；測試直接回答 |
+| `IApprovalGate` | 詢問使用者是否同意動作、是否繼續執行 | `DialogApproval`（Console）、`TaskOverlay`（WPF）；都是 5 分鐘未回答視為拒絕；測試直接回答 |
 
 `LiveClient` 管理一個邏輯 session 的多次連線（續接、退避、心跳）；`AgentLoop` 只負責任務流程與本機紀錄。
 
@@ -56,7 +56,13 @@ Core 不參考任何 Windows API。
 4. `IExecutor` hit-test 取得該點元素；安全規則判斷，需要時詢問使用者。
 5. 比對目標附近的目前畫面與模型看到的 frame；差異過大就不執行，改送新影格並回報「畫面已改變」。
 6. 執行 → 等畫面穩定（最多 3 秒）→ 送新影格 → 送 `toolResponse`。三種送法由 settings.json 的 `Delivery` 選擇，`freshness` 通過時自動寫入。
-7. `finish`、步數上限、Esc 或錯誤時結束。
+7. `finish`、沒有進展、使用者不繼續、Esc 或錯誤時結束。
+
+停止條件（`ProgressWatch`，數值為初始值）：
+
+- 連續 5 步畫面沒有變化或動作沒有執行：停止。等待不計入；試行模式只計無法辨識的要求。
+- 連續 10 次相同動作：停止。捲動與單一按鍵（如 Tab、方向鍵）除外。
+- 每 100 步（可調）詢問是否繼續；拒絕或 5 分鐘未回答就停止。
 
 ## 工具
 
@@ -93,6 +99,9 @@ Core 不參考任何 Windows API。
 - 收到 `goAway` 後在沒有待回覆工具時換線。
 - 續接失敗時開新 session。兩種情況都會送出本機摘要（已執行的動作與最後結果）與新影格。
 - 重新連線後，模型若第一個動作與斷線前最後一個相同，會先擋下一次並說明已執行過。
+- 連線中發生壓縮（輸入 tokens 比上一回合少 25% 以上）時，下一個工具回應附上同一份摘要。
+- 工具都有選填的 `progress`：模型完成一個階段時記下已完成、剩餘的工作與需要的資料。本機只留最新一份（300 字），放進摘要，不寫入紀錄檔。
+- 斷線造成的未執行與重複攔截，不計入「沒有進展」。
 - 閒置 60 秒送一張心跳影格，避免 120 秒無輸入斷線。
 - 本機以 60 秒滾動視窗累計 token，接近 65,000 時先等待。
 
@@ -125,6 +134,6 @@ Core 不參考任何 Windows API。
 
 ## 測試
 
-- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作、token 實測的推論、實測紀錄的遮蔽、確認按鍵的判斷。
+- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作、token 實測的推論、實測紀錄的遮蔽、確認按鍵的判斷、停止條件。
 - 桌面（不連線）：`LiveAgent.Cli selftest`，以腳本代替模型操作自建視窗，會短暫控制滑鼠與鍵盤。
 - 真實 API 與桌面：`LiveAgent.Cli probe`（見 [features.md](features.md)）。probe 期間用自建的全螢幕背景視窗遮住其他內容。

@@ -55,7 +55,7 @@ public partial class MainWindow : Window
     {
         var goal = Goal.Text.Trim();
         if (goal.Length == 0) { Goal.Focus(); throw new CommandException("請輸入要完成的事。"); }
-        if (!int.TryParse(MaxSteps.Text, out var maxSteps) || maxSteps < 1) { MaxSteps.Focus(); throw new CommandException("步數上限必須是大於 0 的整數。"); }
+        if (!int.TryParse(MaxSteps.Text, out var maxSteps) || maxSteps < 1) { MaxSteps.Focus(); throw new CommandException("詢問的步數必須是大於 0 的整數。"); }
         if (WindowsSetup.Locked()) throw new CommandException("電腦目前已鎖定，請解鎖後再執行。");
         if (_keys.Load() is null) AskForKey();
         if (_keys.Load() is not { } key) return;

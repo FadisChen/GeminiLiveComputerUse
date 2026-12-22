@@ -13,10 +13,11 @@ public partial class BarWindow : Window
 
     public void SetStatus(string text) => StatusText.Text = text.ReplaceLineEndings(" ");
 
-    public void Ask(string description, string reason)
+    public void Ask(string title, string text, string detail)
     {
-        ActionText.Text = description;
-        ReasonText.Text = "原因：" + reason;
+        QuestionTitle.Text = title;
+        ActionText.Text = text;
+        ReasonText.Text = detail;
         Show(asking: true);
     }
 

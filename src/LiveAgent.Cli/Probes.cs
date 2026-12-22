@@ -341,6 +341,7 @@ internal sealed class Probes(string key, Settings settings)
     private sealed class NoApproval : IApprovalGate
     {
         public Task<bool> ApproveAsync(string description, string reason, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> ContinueAsync(int steps, int more, CancellationToken ct) => Task.FromResult(false);
     }
 
     // ---- calculator ----------------------------------------------------------------------------

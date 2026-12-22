@@ -35,7 +35,7 @@ int Help()
           probe <名稱>              可行性實測：connect、grounding、freshness、tokens、endurance；all 依序全部執行
           run "目標" [選項]         執行任務，預設試行（不操作電腦）
               --execute             實際操作電腦
-              --max-steps <n>       步數上限，預設 30
+              --max-steps <n>       每執行 n 步詢問是否繼續，預設 100
 
         任務中按 Esc 停止。
         """);
@@ -106,7 +106,7 @@ async Task<int> ProbeAsync(string name)
 async Task<int> RunAsync(string goal, string[] options)
 {
     var execute = false;
-    var maxSteps = 30;
+    var maxSteps = 100;
     for (var i = 0; i < options.Length; i++)
         if (options[i] == "--execute") execute = true;
         else if (options[i] == "--max-steps" && i + 1 < options.Length && int.TryParse(options[++i], out var n) && n > 0) maxSteps = n;

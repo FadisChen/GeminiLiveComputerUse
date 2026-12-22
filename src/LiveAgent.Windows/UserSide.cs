@@ -10,12 +10,17 @@ public sealed class DialogApproval : IApprovalGate
     private const uint OkCancel = 0x1, Warning = 0x30, DefaultSecond = 0x100, Foreground = 0x10000, Topmost = 0x40000;
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(5);
 
-    public async Task<bool> ApproveAsync(string description, string reason, CancellationToken ct)
+    public Task<bool> ApproveAsync(string description, string reason, CancellationToken ct) =>
+        AskAsync($"即將執行：\n{description}\n\n需要確認的原因：{reason}\n\n按「確定」執行，按「取消」拒絕並停止任務。", ct);
+
+    public Task<bool> ContinueAsync(int steps, int more, CancellationToken ct) =>
+        AskAsync($"任務已執行 {steps} 步，尚未完成。\n\n按「確定」再執行最多 {more} 步，按「取消」停止任務。", ct);
+
+    private static async Task<bool> AskAsync(string text, CancellationToken ct)
     {
         var before = Native.GetForegroundWindow();
         var caption = "LiveAgent 確認 " + Guid.NewGuid().ToString("N")[..6]; // unique, so only this dialog can be closed below
-        var answer = Task.Factory.StartNew(() => Native.MessageBoxW(0,
-            $"即將執行：\n{description}\n\n需要確認的原因：{reason}\n\n按「確定」執行，按「取消」拒絕並停止任務。",
+        var answer = Task.Factory.StartNew(() => Native.MessageBoxW(0, text,
             caption, OkCancel | Warning | DefaultSecond | Foreground | Topmost), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {

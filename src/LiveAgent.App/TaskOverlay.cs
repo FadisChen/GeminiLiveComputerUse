@@ -59,11 +59,16 @@ public sealed class TaskOverlay : IApprovalGate, IDisposable
 
     public void Status(string text) => _dispatcher.BeginInvoke(() => _bar.SetStatus(text));
 
-    public async Task<bool> ApproveAsync(string description, string reason, CancellationToken ct)
+    public Task<bool> ApproveAsync(string description, string reason, CancellationToken ct) => Visible
+        ? AskAsync("要執行這個動作嗎？", description, "原因：" + reason, ct) : new DialogApproval().ApproveAsync(description, reason, ct);
+
+    public Task<bool> ContinueAsync(int steps, int more, CancellationToken ct) => Visible
+        ? AskAsync("要繼續執行嗎？", $"任務已執行 {steps} 步，尚未完成。", $"同意後再執行最多 {more} 步。", ct) : new DialogApproval().ContinueAsync(steps, more, ct);
+
+    private async Task<bool> AskAsync(string title, string text, string detail, CancellationToken ct)
     {
-        if (!Visible) return await new DialogApproval().ApproveAsync(description, reason, ct).ConfigureAwait(false);
         var question = _question = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await _dispatcher.InvokeAsync(() => _bar.Ask(description, reason));
+        await _dispatcher.InvokeAsync(() => _bar.Ask(title, text, detail));
         _keys.Open();
         try { return await question.Task.WaitAsync(Limit, ct).ConfigureAwait(false); }
         catch (TimeoutException) { return false; }

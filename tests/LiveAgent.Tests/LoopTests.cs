@@ -74,6 +74,47 @@ public class LoopTests
         Assert.Contains("已經執行過", server.Sent.Last(m => m["toolResponse"] is not null).ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
     }
 
+    private static string Usage(int prompt) => $"{{\"usageMetadata\":{{\"promptTokenCount\":{prompt},\"totalTokenCount\":{prompt}}}}}";
+    private static string? Reminder(JsonObject m) => m["toolResponse"]?["functionResponses"]?[0]?["response"]?["reminder"]?.ToString();
+
+    [Fact]
+    public async Task Reminds_the_model_once_after_the_context_was_compressed()
+    {
+        _desktop.OnExecute = _ => _desktop.Shade ^= 64;
+        int[] prompts = [9000, 15000, 8000, 8500];
+        var (result, server) = await Run((c, _, n) =>
+        {
+            if (n > prompts.Length) { c.Say(Finish); return; }
+            c.Say(Usage(prompts[n - 1]));
+            c.Say(n == 1 ? Call("c1", "click", """{"x":40,"y":500,"target":"儲存","progress":"已填好第一頁，剩第二頁"}""") : Click("c" + n, n * 40));
+        });
+        Assert.Equal(RunStatus.Done, result.Status);
+        var reminders = server.Sent.Where(m => m["toolResponse"] is not null).Select(Reminder).ToList();
+        Assert.Equal([false, false, true, false], reminders.Select(r => r is not null));
+        Assert.Contains("已填好第一頁，剩第二頁", reminders[2]);
+        Assert.Contains("已執行 3 個動作", reminders[2]);
+    }
+
+    [Fact]
+    public async Task Progress_notes_survive_a_lost_connection_and_drops_do_not_count_as_being_stuck()
+    {
+        // Every action is followed by a drop, and the model then repeats it: refused, but not a sign of being stuck.
+        var recaps = new List<string>();
+        FakeServer.Connection? link = null;
+        _desktop.OnExecute = _ => { _desktop.Shade ^= 64; link!.Drop(); };
+        var clicks = 0;
+        var (result, _) = await Run((c, m, n) =>
+        {
+            link = c;
+            if (m["clientContent"] is not null && n > 1) recaps.Add(m["clientContent"]!["turns"]![0]!["parts"]![1]!["text"]!.ToString());
+            if (_desktop.Executed.Count >= 3) { c.Say(Finish); return; }
+            if (n == 1 || m["toolResponse"] is not null) clicks++;
+            c.Say(Call("c" + n, "click", $"{{\"x\":{clicks * 40},\"y\":500,\"target\":\"儲存\",\"progress\":\"階段 {clicks}\"}}"));
+        });
+        Assert.Equal((RunStatus.Done, 3), (result.Status, result.Resyncs));
+        Assert.Contains("你先前記下的進度：階段 3", recaps[^1]);
+    }
+
     [Fact]
     public async Task Moves_to_a_new_connection_after_goAway()
     {
@@ -132,10 +173,36 @@ public class LoopTests
     }
 
     [Fact]
-    public async Task Stops_at_the_step_limit()
+    public async Task Asks_at_the_step_limit_and_again_after_as_many_more()
     {
+        _desktop.OnExecute = _ => _desktop.Shade ^= 64;
+        _desktop.Continue.Enqueue(true);
+        _desktop.Continue.Enqueue(false);
         var (result, _) = await Run((c, _, n) => c.Say(Click("c" + n, n * 40)), new AgentOptions { DryRun = false, MaxSteps = 3 });
-        Assert.Equal((RunStatus.Failed, 3), (result.Status, _desktop.Executed.Count));
+        Assert.Equal((RunStatus.Cancelled, 6), (result.Status, _desktop.Executed.Count));
+        Assert.Empty(_desktop.Continue);
+    }
+
+    [Fact]
+    public async Task Stops_when_the_screen_no_longer_changes()
+    {
+        var (result, _) = await Run((c, _, n) => c.Say(Click("c" + n, n * 40)));
+        Assert.Equal((RunStatus.Failed, 5), (result.Status, _desktop.Executed.Count));
+        Assert.Contains("沒有進展", result.Summary);
+    }
+
+    [Fact]
+    public async Task Stops_when_requests_never_make_sense_even_in_a_dry_run()
+    {
+        var (result, _) = await Run((c, _, n) => c.Say(Call("c" + n, "nonsense")), new AgentOptions());
+        Assert.Contains("沒有進展", result.Summary);
+    }
+
+    [Fact]
+    public async Task A_dry_run_is_not_stuck_because_nothing_changes()
+    {
+        var (result, _) = await Run((c, _, n) => c.Say(n <= 9 ? Click("c" + n, n * 40) : Finish), new AgentOptions());
+        Assert.Equal((RunStatus.Done, 9), (result.Status, result.Steps));
     }
 
     [Fact]
