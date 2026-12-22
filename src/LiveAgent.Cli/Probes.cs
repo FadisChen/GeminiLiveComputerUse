@@ -11,29 +11,42 @@ namespace LiveAgent.Cli;
 /// <summary>The go/no-go measurements of docs/features.md. Only windows made for the test (and Calculator) are on the screen.</summary>
 internal sealed class Probes(string key, Settings settings)
 {
-    public static readonly string[] Names = ["grounding", "freshness", "tokens", "endurance"];
+    public static readonly string[] Names = ["connect", "grounding", "freshness", "tokens", "endurance"];
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(45);
     private readonly TokenMeter _meter = new(settings.TokensPerMinute);
+    private readonly List<string> _results = [];
+    private JsonLog _log = null!;
+
+    /// <summary>The lines worth keeping, without the progress messages in between.</summary>
+    public IReadOnlyList<string> Results => _results;
 
     public async Task<bool> RunAsync(string name, CancellationToken ct)
     {
         Console.WriteLine($"開始 {name}。期間請不要操作電腦，按 Esc 停止。");
-        using var log = new JsonLog("probes", name);
+        using var log = _log = new JsonLog("probes", name);
+        Console.WriteLine($"明細：{log.FilePath}");
         var passed = name switch
         {
+            "connect" => await ConnectAsync(ct),
             "grounding" => await GroundingAsync(log, ct),
             "freshness" => await FreshnessAsync(log, ct),
             "tokens" => await TokensAsync(log, ct),
             _ => await EnduranceAsync(log, ct),
         };
-        Console.WriteLine($"\n{name}：{(passed ? "通過" : "未通過")}。明細：{log.FilePath}");
+        Result($"{name}：{(passed ? "通過" : "未通過")}");
         return passed;
     }
 
     private LiveClient Client(Settings s, string instruction, JsonArray tools) =>
-        new(() => new WebSocketLiveTransport(), key, s.Setup(instruction, tools), log: Say);
+        new(() => new RecordingTransport(new WebSocketLiveTransport(), _log.Write), key, s.Setup(instruction, tools), log: Say);
 
     private static void Say(string text) => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {text}");
+
+    private void Result(string text)
+    {
+        _results.Add(text);
+        Say(text);
+    }
 
     /// <summary>The next tool call, or null when none came.</summary>
     private async Task<ToolCall?> CallAsync(LiveClient client, Action<Usage>? usage, CancellationToken ct)
@@ -52,6 +65,38 @@ internal sealed class Probes(string key, Settings settings)
     {
         while (_meter.Delay() is var wait && wait > TimeSpan.Zero) await Task.Delay(wait, ct);
     }
+
+    // ---- connect -------------------------------------------------------------------------------
+
+    /// <summary>One turn with a picture and one tool response: the smallest exchange that uses every message a task needs.</summary>
+    private async Task<bool> ConnectAsync(CancellationToken ct)
+    {
+        using var stage = new TestStage();
+        var form = stage.Show(() => new NumberForm());
+        var screen = new DesktopScreen(settings.Area, settings.MaxWidth);
+        await using var client = Client(settings, NumberInstruction, ReportTool());
+        var watch = Stopwatch.StartNew();
+        await client.ConnectAsync(ct);
+        Result($"連線與設定完成，{watch.ElapsedMilliseconds} ms");
+
+        ToolCall? call = null;
+        for (var i = 0; i < 2; i++)
+        {
+            form.Next();
+            Thread.Sleep(200);
+            var jpeg = screen.Capture().Jpeg;
+            watch.Restart();
+            if (call is null) client.SendTurn("開始。", jpeg);
+            else client.SendToolResponse([(call, new JsonObject { ["result"] = "數字已改變，請回報新的數字。" })], jpeg, settings.Delivery);
+            call = await CallAsync(client, null, ct);
+            if (call is null) { Result($"第 {i + 1} 次沒有收到工具呼叫"); return false; }
+            Result($"第 {i + 1} 次呼叫 {call.Name}，{watch.ElapsedMilliseconds} ms，數字{(Number(call) == form.Value ? "正確" : "不正確")}");
+        }
+        return true;
+    }
+
+    private static int? Number(ToolCall? call) =>
+        double.TryParse(call?.Args["number"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var d) ? (int)d : null;
 
     // ---- grounding -----------------------------------------------------------------------------
 
@@ -114,7 +159,7 @@ internal sealed class Probes(string key, Settings settings)
                             log.Write(new { area = area.ToString(), resolution = resolution.ToString(), scene = name, group[i].Description, answer = answers[i]?.ToString(), hit, fixedHit });
                         }
                     }
-                Say($"{(area == CaptureArea.Screen ? "全螢幕" : "視窗裁切")}／{resolution}：原始 {raw}/{total}，吸附後 {snapped}/{total}");
+                Result($"{(area == CaptureArea.Screen ? "全螢幕" : "視窗裁切")}／{resolution}：原始 {raw}/{total}，吸附後 {snapped}/{total}");
                 var result = (s, (double)raw / total, (double)snapped / total);
                 // The whole screen comes first and is kept once it is good enough: a cropped picture hides the taskbar.
                 if (best is { } b && (Passes(b) && b.Settings.Area != area || (result.Item3, result.Item2).CompareTo((b.Snapped, b.Raw)) <= 0)) continue;
@@ -190,7 +235,7 @@ internal sealed class Probes(string key, Settings settings)
                     await PaceAsync(ct);
                     client.SendToolResponse([(call, new JsonObject { ["result"] = "數字已改變，請回報新的數字。" })], jpeg, delivery);
                     call = await CallAsync(client, null, ct);
-                    int? said = double.TryParse(call?.Args["number"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var d) ? (int)d : null;
+                    var said = Number(call);
                     if (said == form.Value) right++;
                     else if (said == old) stale++;
                     log.Write(new { delivery = delivery.ToString(), round = i + 1, expected = form.Value, old, said });
@@ -198,7 +243,7 @@ internal sealed class Probes(string key, Settings settings)
                 if (call is null) problem = "模型停止呼叫工具";
             }
             catch (LiveClosedException e) when (e.Kind != CloseKind.Fatal || client.Connections > 0) { problem = e.Message; }
-            Say($"{delivery}：正確 {right}/{rounds}，讀到舊數字 {stale}{(problem is null ? "" : "，中斷：" + problem)}");
+            Result($"{delivery}：正確 {right}/{rounds}，讀到舊數字 {stale}{(problem is null ? "" : "，中斷：" + problem)}");
             if (right == rounds) winner ??= delivery;
         }
         if (winner is { } w) (settings with { Delivery = w }).Save();
@@ -239,28 +284,19 @@ internal sealed class Probes(string key, Settings settings)
         }
         catch (LiveClosedException e) when (client.Connections > 0) { ended = e.Message; quota = e.Kind == CloseKind.Quota; }
 
-        if (turns.Count < 2) { Say("沒有收到足夠的用量資料。" + ended); return false; }
-        int Images(Usage u) => u.PromptOf("IMAGE") + u.PromptOf("VIDEO");
-        var perFrame = turns.Zip(turns.Skip(1), (a, b) => Images(b.Usage) - Images(a.Usage)).Where(d => d > 0).Order().ToList();
-        // Busiest minute, counted both ways.
-        long recounted = 0, added = 0;
-        for (var i = 0; i < turns.Count; i++)
+        if (turns.Count < 2) { Result("沒有收到足夠的用量資料。" + ended); return false; }
+        var r = TokenReport.Analyze(turns, watch.Elapsed, quota);
+        Result($"{turns.Count} 回合，{watch.Elapsed.TotalSeconds:0} 秒；結束原因：{ended ?? "時間到"}");
+        Result($"每張影格約 {r.PerFrame} tokens；最大 context {r.MaxPrompt:N0}；觀察到壓縮 {r.Compressions} 次");
+        Result($"最忙的一分鐘：重算歷史 {r.BusiestRecounted:N0}，只算新增 {r.BusiestAdded:N0}");
+        Result(r.Counting switch
         {
-            var window = turns.Skip(i).TakeWhile(t => t.At - turns[i].At < TimeSpan.FromSeconds(60)).ToList();
-            recounted = Math.Max(recounted, window.Sum(t => (long)t.Usage.Total));
-            added = Math.Max(added, window.Zip(window.Skip(1), (a, b) => (long)Math.Max(0, b.Usage.Prompt - a.Usage.Prompt)).Sum() + window[0].Usage.Total);
-        }
-        var average = turns.Average(t => t.Usage.Total);
-        var compressed = turns.Zip(turns.Skip(1), (a, b) => b.Usage.Prompt < a.Usage.Prompt * 0.75).Count(x => x);
-        Say($"{turns.Count} 回合，{watch.Elapsed.TotalSeconds:0} 秒；結束原因：{ended ?? "時間到"}");
-        Say($"每張影格約 {(perFrame.Count > 0 ? perFrame[perFrame.Count / 2] : 0)} tokens；最大 context {turns.Max(t => t.Usage.Prompt):N0}；觀察到壓縮 {compressed} 次");
-        Say($"最忙的一分鐘：重算歷史 {recounted:N0}，只算新增 {added:N0}");
-        var recounts = quota || recounted <= 65_000;
-        Say(quota ? (added < 65_000 * 0.8 ? "推論：額度會重算歷史。" : "推論：兩種算法都可能，需再測。")
-            : recounted > 65_000 * 1.2 ? "推論：額度不重算歷史（已超過 65,000 仍未受限），可提高 settings.json 的 TokensPerMinute。" : "未碰到上限，無法判斷算法。");
-        var rate = recounts ? 65_000 / average : turns.Count / watch.Elapsed.TotalMinutes;
-        Say($"估計可持續約 {rate:0.0} 步／分鐘（平均每回合 {average:N0} tokens）");
-        return rate >= 4;
+            QuotaCounting.WholeContext => "推論：額度會重算歷史。",
+            QuotaCounting.OnlyNew => "推論：額度不重算歷史（已超過 65,000 仍未受限），可提高 settings.json 的 TokensPerMinute。",
+            _ => quota ? "推論：兩種算法都可能，需再測。" : "未明顯超過上限，無法判斷算法。",
+        });
+        Result($"估計可持續約 {r.StepsPerMinute:0.0} 步／分鐘（平均每回合 {r.AverageTurn:N0} tokens）");
+        return r.StepsPerMinute >= 4;
     }
 
     // ---- endurance -----------------------------------------------------------------------------
@@ -286,8 +322,8 @@ internal sealed class Probes(string key, Settings settings)
         var (hits, misses, repeats) = form.Invoke(() => (form.Hits, form.Misses, form.Repeats));
         var compressed = contexts.Zip(contexts.Skip(1), (a, b) => b < a * 0.75).Count(x => x);
         var rate = result.Steps / watch.Elapsed.TotalMinutes;
-        Say($"結果 {result.Status}：{result.Summary}");
-        Say($"{watch.Elapsed.TotalMinutes:0.0} 分鐘，命中 {hits}、點錯 {misses}、重複動作 {repeats}，重新連線 {result.Resyncs} 次，壓縮 {compressed} 次，{rate:0.0} 步／分鐘");
+        Result($"結果 {result.Status}：{result.Summary}");
+        Result($"{watch.Elapsed.TotalMinutes:0.0} 分鐘，命中 {hits}、點錯 {misses}、重複動作 {repeats}，重新連線 {result.Resyncs} 次，壓縮 {compressed} 次，{rate:0.0} 步／分鐘");
         return result.Status == RunStatus.Done && result.Summary.Contains("K7391") && watch.Elapsed >= duration && result.Resyncs > 0 && compressed > 0 && repeats == 0 && rate >= 4;
     }
 

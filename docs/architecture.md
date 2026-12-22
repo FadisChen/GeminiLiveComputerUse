@@ -104,7 +104,7 @@ Core 不參考任何 Windows API。
 | `key.bin` | API Key，以 DPAPI 加密，只有同一 Windows 帳號能解開 |
 | `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限 |
 | `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token；輸入文字只記字數 |
-| `probes/*.jsonl` | 實測明細 |
+| `probes/*.jsonl` | 實測明細與完整收發訊息；影像、聲音只記長度，續接代碼隱藏。`run` 不記錄訊息，因為內含輸入文字 |
 
 不存截圖。環境變數 `GEMINI_API_KEY` 優先於 `key.bin`；Key 不寫入日誌。
 
@@ -123,6 +123,6 @@ Core 不參考任何 Windows API。
 
 ## 測試
 
-- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作。
+- 單元測試：setup JSON、訊息解析、續接狀態、token 計量、座標換算（100%／150%／200% DPI）、安全規則、過期影格拒絕、斷線不重做動作、token 實測的推論、實測紀錄的遮蔽。
 - 桌面（不連線）：`LiveAgent.Cli selftest`，以腳本代替模型操作自建視窗，會短暫控制滑鼠與鍵盤。
 - 真實 API 與桌面：`LiveAgent.Cli probe`（見 [features.md](features.md)）。probe 期間用自建的全螢幕背景視窗遮住其他內容。

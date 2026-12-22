@@ -10,13 +10,17 @@ $la = "src\LiveAgent.Cli\bin\Debug\net10.0-windows10.0.22000.0\LiveAgent.Cli.exe
 
 & $la key                 # 1. 貼上 Gemini API Key（加密儲存）
 & $la selftest            # 2. 本機檢查，不連線
-& $la probe grounding     # 3. 座標準確度
+& $la probe connect       # 3. 確認 Key 與連線可用，約 10 秒
+& $la probe grounding     #    座標準確度
 & $la probe freshness     # 4. 動作後是否讀到新畫面
 & $la probe tokens        # 5. 額度計算方式，最多 4 分鐘
 & $la probe endurance     # 6. 連續 15 分鐘，含斷線
+# 或用 & $la probe all 依序執行 3～6，遇到未通過就停，最後印出結果摘要
 & $la run "在小算盤計算 123*456"             # 7. 試行，不操作電腦
 & $la run "在小算盤計算 123*456" --execute   # 8. 實際操作
 ```
+
+實測失敗時，請保留 `%APPDATA%\LiveAgent\probes\` 的紀錄檔：內含完整的收發訊息（影像、聲音與續接代碼已移除，不含 API Key）。
 
 `grounding` 與 `freshness` 通過時會把最佳設定寫入 `%APPDATA%\LiveAgent\settings.json`。通過條件見 [docs/features.md](docs/features.md)。
 

@@ -32,7 +32,7 @@ int Help()
           key                       儲存 Gemini API Key（加密，只限此 Windows 帳號）；環境變數 GEMINI_API_KEY 優先
           key delete                刪除已儲存的 Key
           selftest                  不連線的本機檢查（會短暫控制滑鼠與鍵盤）
-          probe <名稱>              可行性實測：grounding、freshness、tokens、endurance
+          probe <名稱>              可行性實測：connect、grounding、freshness、tokens、endurance；all 依序全部執行
           run "目標" [選項]         執行任務，預設試行（不操作電腦）
               --execute             實際操作電腦
               --max-steps <n>       步數上限，預設 30
@@ -84,15 +84,28 @@ void RequireConsent()
 
 async Task<int> ProbeAsync(string name)
 {
-    if (!Probes.Names.Contains(name)) return Help();
+    if (name != "all" && !Probes.Names.Contains(name)) return Help();
     var key = RequireKey();
     RequireConsent();
     using var stop = new CancellationTokenSource();
     using var escape = new EscapeWatch(stop.Cancel);
     if (!escape.Active) throw new CommandException("無法啟用 Esc 停止功能，沒有開始。");
-    try { return await new Probes(key, Settings.Load()).RunAsync(name, stop.Token) ? 0 : 1; }
+    var results = new List<string>();
+    try
+    {
+        foreach (var probe in name == "all" ? Probes.Names : [name])
+        {
+            // Every probe starts with an empty token count of its own, so the last minute of the one before must be over.
+            if (probe is not "connect" && results.Count > 0) { Console.WriteLine("等待 60 秒，讓上一項的額度過期。"); await Task.Delay(TimeSpan.FromSeconds(60), stop.Token); }
+            var probes = new Probes(key, Settings.Load()); // the one before may have saved a better setting
+            try { if (!await probes.RunAsync(probe, stop.Token)) return 1; }
+            finally { results.AddRange(probes.Results); }
+        }
+        return 0;
+    }
     catch (OperationCanceledException) { Console.WriteLine("已停止。"); return 1; }
     catch (LiveClosedException e) { throw new CommandException("連線無法使用：" + e.Message); }
+    finally { if (results.Count > 0) Console.WriteLine($"\n===== 結果 {DateTime.Now:yyyy-MM-dd HH:mm} =====\n{string.Join('\n', results)}"); }
 }
 
 async Task<int> RunAsync(string goal, string[] options)
