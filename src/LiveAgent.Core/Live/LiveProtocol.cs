@@ -78,7 +78,6 @@ public static class LiveProtocol
                     ["mediaResolution"] = "MEDIA_RESOLUTION_" + s.Resolution.ToString().ToUpperInvariant(),
                 },
                 ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = s.Instruction }) },
-                ["tools"] = new JsonArray(new JsonObject { ["functionDeclarations"] = s.Tools.DeepClone() }),
                 ["outputAudioTranscription"] = new JsonObject(),
                 ["sessionResumption"] = resumption,
                 ["contextWindowCompression"] = new JsonObject
@@ -88,6 +87,7 @@ public static class LiveProtocol
                 },
             },
         };
+        if (s.Tools.Count > 0) message["setup"]!["tools"] = new JsonArray(new JsonObject { ["functionDeclarations"] = s.Tools.DeepClone() });
         // Recorded speech has no silence after it that the server could detect the end by.
         if (s.Voice) message["setup"]!["realtimeInputConfig"] = new JsonObject { ["automaticActivityDetection"] = new JsonObject { ["disabled"] = true } };
         return Text(message);

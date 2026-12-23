@@ -18,36 +18,71 @@ public static class TaskRunner
 {
     /// <summary><paramref name="onResult"/> runs as soon as the result is settled; this returns after it has also been spoken.</summary>
     public static async Task<TaskOutcome> RunAsync(TaskRequest request, string key, Settings settings, IApprovalGate approvals,
-        Action<string> status, Action<StepRecord> onStep, Action<TaskOutcome> onResult, CancellationToken ct, Action<string>? onGoal = null)
+        Action<string> status, Action<StepRecord> onStep, Action<TaskOutcome> onResult, CancellationToken ct, Action<string>? onGoal = null,
+        Action<string>? onExplain = null)
     {
         using var log = new JsonLog("runs", "run");
         using var executor = new DesktopExecutor();
         var meter = new TokenMeter(settings.TokensPerMinute);
         using var speaker = settings.Voice == VoiceMode.Off ? null : new WindowsSpeaker(status);
+        var journal = new RunJournal(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        void Note(string text) => log.Write(journal.Event(text));
+        void Connection(string text) { Note(text); status(text); }
+        // Of what the loop reports only trouble is kept: the rest repeats the steps or holds what was typed or said.
+        void Progress(string text)
+        {
+            if (text.StartsWith("重新連線", StringComparison.Ordinal) || text.StartsWith("提醒模型", StringComparison.Ordinal)) Note(text);
+            status(text);
+        }
+        var goal = request.Goal;
         string Instruction(string? goal) => AgentPrompt.Instruction(goal, !request.Execute, speak: settings.Voice == VoiceMode.All);
-        var spoken = request.Speech is { } pcm ? new SpokenGoal(pcm, Instruction, onGoal) : null;
+        var spoken = request.Speech is { } pcm ? new SpokenGoal(pcm, Instruction, heard => { goal = heard; onGoal?.Invoke(heard); }) : null;
         var setup = spoken is null
             ? settings.Setup(Instruction(request.Goal), AgentPrompt.Tools())
             : settings.Setup(Instruction(null), AgentPrompt.VoiceTools()) with { Voice = true };
-        await using var client = new LiveClient(() => new WebSocketLiveTransport(), key, setup, log: status);
+        await using var client = new LiveClient(() => new WebSocketLiveTransport(), key, setup, log: Connection);
         var loop = new AgentLoop(client, new DesktopScreen(settings.Area, settings.MaxWidth), executor, approvals, meter,
-            new AgentOptions { DryRun = !request.Execute, MaxSteps = request.MaxSteps, Confirm = settings.Confirm, Delivery = settings.Delivery }, status: status,
+            new AgentOptions { DryRun = !request.Execute, MaxSteps = request.MaxSteps, Confirm = settings.Confirm, Delivery = settings.Delivery }, status: Progress,
             onStep: s =>
             {
                 onStep(s);
-                // The typed text is left out; so is the outcome of listing, which is screen content.
-                log.Write(new { s.Step, action = s.Log, s.Performed, s.Element, s.ContextTokens, s.TokensPerMinute });
+                log.Write(journal.Step(s));
             }, speaker: settings.Voice == VoiceMode.All ? speaker : null, spoken: spoken);
-        var result = await loop.RunAsync(ct).ConfigureAwait(false);
-        log.Write(new { status = result.Status.ToString(), result.Steps, result.Resyncs, meter.Total });
+        RunResult result;
+        try { result = await loop.RunAsync(ct).ConfigureAwait(false); }
+        catch (Exception e) when (e is not CommandException && !ct.IsCancellationRequested)
+        {
+            result = new RunResult(RunStatus.Failed, "發生未預期的錯誤：" + e.Message, 0, 0);
+        }
+        var byModel = loop.FinishCalls.Count > 0;
+        log.Write(journal.End(result, byModel, meter.Total));
         var outcome = new TaskOutcome(result, meter.Total, log.FilePath);
         onResult(outcome);
+        // What the model ended itself it also explains itself; the rest is worked out from the journal.
+        var explain = result.Status == RunStatus.Failed && !byModel && result.Summary != AgentLoop.NotHeard;
         if (!ct.IsCancellationRequested)
-            try { await new SpokenReport(client, meter, speaker, settings.Delivery, status).RunAsync(result, loop.FinishCalls, ct).ConfigureAwait(false); }
+            try
+            {
+                if (explain) await ExplainAsync().ConfigureAwait(false);
+                else await new SpokenReport(client, meter, speaker, settings.Delivery, status).RunAsync(result, loop.FinishCalls, ct).ConfigureAwait(false);
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { } // Esc: enough heard
         // The usage of the last turn only arrives now.
         log.Write(new { meter.Total, usage = meter.LastReport });
         return outcome with { Tokens = meter.Total };
+
+        async Task ExplainAsync()
+        {
+            status("分析失敗原因");
+            await using var asker = new LiveClient(() => new WebSocketLiveTransport(), key, settings.Setup(FailureReport.Instruction, []));
+            var (text, heard) = await new FailureReport(asker, meter).AskAsync(journal.Digest(goal), speaker, ct).ConfigureAwait(false);
+            // No network, a refused key or no quota left: then Gemini cannot say anything about it either.
+            text ??= "連不上 Gemini，無法分析紀錄。請檢查網路、API Key 與額度。停止原因：" + result.Summary;
+            onExplain?.Invoke(text);
+            if (speaker is null) return;
+            await speaker.DrainAsync(ct).ConfigureAwait(false);
+            if (!heard) await speaker.SayAsync(text, ct).ConfigureAwait(false);
+        }
     }
 }
 

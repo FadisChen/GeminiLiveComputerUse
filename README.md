@@ -2,7 +2,7 @@
 
 用 `gemini-4-live` 看螢幕影像，一步一步操作 Windows 11 電腦。目前是可行性驗證階段，尚未用真實 API 驗收。
 
-視窗版是常駐的 HUD：打字，或按住 `F7`／麥克風鈕說出要做的事。失敗原因說明與任務中插話仍在開發，見 [docs/features.md](docs/features.md) 的 M4。
+視窗版是常駐的 HUD：打字，或按住 `F7`／麥克風鈕說出要做的事。任務失敗時 Gemini 會依紀錄說明原因。任務中插話仍在開發，見 [docs/features.md](docs/features.md) 的 M4。
 
 需要 .NET 10 SDK。以下指令在專案根目錄執行，期間不要操作電腦，按 Esc 可停止。
 

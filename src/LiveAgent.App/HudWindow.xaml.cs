@@ -342,7 +342,8 @@ public partial class HudWindow : Window
                 s => Dispatcher.BeginInvoke(() => AddStep(s)),
                 // Shown before it is spoken; the frame is for the work, which is over.
                 o => Dispatcher.BeginInvoke(() => { overlay.Dispose(); ShowResult(o, !request.Execute); }), stop.Token,
-                g => Dispatcher.BeginInvoke(() => { Goal.Text = g; ShowGoal(g); })));
+                g => Dispatcher.BeginInvoke(() => { Goal.Text = g; ShowGoal(g); }),
+                why => Dispatcher.BeginInvoke(() => ResultText.Text += "\n\n原因分析：" + why)));
             ResultNumbers.Text = final.Numbers;
         }
         finally

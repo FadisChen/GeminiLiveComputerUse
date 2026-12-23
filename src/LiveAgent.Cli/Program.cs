@@ -133,7 +133,8 @@ async Task<int> RunAsync(string goal, string[] options)
     using (var hidden = new HiddenConsole())
         outcome = await TaskRunner.RunAsync(new TaskRequest(goal, execute, maxSteps), key, settings, new DialogApproval(), Status,
             s => Status($"第 {s.Step} 步 {s.Description} → {s.Outcome}"),
-            o => { hidden.Dispose(); Console.WriteLine("\n" + o.Describe()); }, stop.Token);
+            o => { hidden.Dispose(); Console.WriteLine("\n" + o.Describe()); }, stop.Token,
+            onExplain: why => Console.WriteLine("原因分析：" + why));
     Console.WriteLine(outcome.Numbers);
     return outcome.Result.Status == RunStatus.Done ? 0 : 1;
 }

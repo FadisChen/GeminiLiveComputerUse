@@ -50,6 +50,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private const int MaxNudges = 2;
     private const int MaxNotes = 300;
     private const int MaxChecks = 3;
+    /// <summary>The summary when a spoken goal could not be made out; it needs no further explanation.</summary>
+    public const string NotHeard = "沒有聽清楚要做什麼，請再說一次。";
     private const string Opening = "這是目前的螢幕。請依目標呼叫第一個工具。";
     private static readonly TimeSpan TurnGrace = TimeSpan.FromSeconds(5);
 
@@ -197,7 +199,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         // A step lost to the connection says nothing about the task.
         bool? changed = outcome.ConnectionFault || (options.DryRun && outcome.Ok) ? null : outcome.Performed && ProgressWatch.Changed(before, _frame);
         if (_progress.After(parsed.Action, changed) is { } stuck)
-            return End(RunStatus.Failed, $"{stuck}，任務停止。最後的結果：{outcome.Message}");
+            // A listing is screen content and no use to the user.
+            return End(RunStatus.Failed, $"{stuck}，任務停止。" + (parsed.Action is ListElementsAction ? "" : $"最後的結果：{outcome.Message}"));
         // The call cannot be answered on a connection that is gone or going: the result travels in the resync instead.
         if (!client.Connected || client.GoAway)
         {
@@ -238,7 +241,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             return (true, null);
         }
         var goal = call.Args["goal"]?.ToString().ReplaceLineEndings(" ").Trim();
-        if (string.IsNullOrEmpty(goal)) return (true, End(RunStatus.Failed, "沒有聽清楚要做什麼，請再說一次。"));
+        if (string.IsNullOrEmpty(goal)) return (true, End(RunStatus.Failed, NotHeard));
         _goal = goal;
         spoken!.OnGoal?.Invoke(goal);
         client.Restart(spoken.InstructionFor(goal), AgentPrompt.Tools());
