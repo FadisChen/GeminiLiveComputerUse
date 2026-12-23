@@ -11,7 +11,7 @@ public sealed record Settings
     public string Model { get; init; } = LiveProtocol.DefaultModel;
     public MediaResolution Resolution { get; init; } = MediaResolution.High;
     public CaptureArea Area { get; init; } = CaptureArea.Screen;
-    public FrameDelivery Delivery { get; init; } = FrameDelivery.FrameThenResponse;
+    public FrameDelivery Delivery { get; init; } = FrameDelivery.ResponsePart;
     public int MaxWidth { get; init; } = 1440;
     public int TriggerTokens { get; init; } = 16_000;
     public int TargetTokens { get; init; } = 8_000;
@@ -19,6 +19,7 @@ public sealed record Settings
     public int TokensPerMinute { get; init; } = 60_000;
 
     /// <summary>What is said out loud.</summary>
+    [JsonConverter(typeof(SavedVoice))]
     public VoiceMode Voice { get; init; } = VoiceMode.Result;
 
     /// <summary>Held to speak an instruction; a name of <see cref="System.Windows.Forms.Keys"/>.</summary>
@@ -52,6 +53,16 @@ public sealed record Settings
 
     public LiveSetup Setup(string instruction, System.Text.Json.Nodes.JsonArray tools) =>
         new(Model, instruction, tools, Resolution, TriggerTokens, TargetTokens);
+}
+
+/// <summary>Anything but "Off" is <see cref="VoiceMode.Result"/>: older files can hold "All", which is gone.</summary>
+internal sealed class SavedVoice : JsonConverter<VoiceMode>
+{
+    public override VoiceMode Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.String && string.Equals(reader.GetString(), nameof(VoiceMode.Off), StringComparison.OrdinalIgnoreCase)
+            ? VoiceMode.Off : VoiceMode.Result;
+
+    public override void Write(Utf8JsonWriter writer, VoiceMode value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
 }
 
 /// <summary>A problem the user can fix; shown without a stack trace.</summary>

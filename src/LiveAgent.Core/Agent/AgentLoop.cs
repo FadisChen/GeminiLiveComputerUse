@@ -16,7 +16,7 @@ public sealed record AgentOptions
     public bool VerifySuccess { get; init; } = true;
     /// <summary>After this many steps the user is asked whether to go on, and again after as many more.</summary>
     public int MaxSteps { get; init; } = 100;
-    public FrameDelivery Delivery { get; init; } = FrameDelivery.FrameThenResponse;
+    public FrameDelivery Delivery { get; init; } = FrameDelivery.ResponsePart;
     public TimeSpan ReplyTimeout { get; init; } = TimeSpan.FromSeconds(45);
     /// <summary>First pause after an action; then the screen is polled until it stops changing.</summary>
     public TimeSpan SettleFirst { get; init; } = TimeSpan.FromMilliseconds(400);
@@ -40,10 +40,9 @@ public sealed record StepRecord(int Step, string Description, string Log, string
 /// <summary>
 /// Look → decide → check → act → look again, until the model finishes or a limit is reached. Runs one action at a time and
 /// keeps its own record of what was done, so a lost connection never makes it do something twice.
-/// With a <paramref name="speaker"/>, what the model says meanwhile is heard.
 /// </summary>
 public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor executor, IApprovalGate approvals, TokenMeter meter,
-    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null, ISpeaker? speaker = null,
+    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null,
     GoalSource? goals = null)
 {
     private const double StaleShare = 0.15;
@@ -146,8 +145,6 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
                     _lastPrompt = usage.Prompt;
                 }
             }
-            if (message.Interrupted) speaker?.Clear();
-            if (message.Audio is { } audio) speaker?.Play(audio);
             if (!string.IsNullOrWhiteSpace(message.Transcript)) status?.Invoke("模型：" + message.Transcript.Trim());
             if (message.ToolCalls.Count > 0)
             {
@@ -290,7 +287,6 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private async Task<bool> SteerAsync(CancellationToken ct)
     {
         if (goals?.Interjection is not { Pending: true } interjection) return false;
-        speaker?.Clear();
         status?.Invoke("暫停，等你的指示");
         if (await interjection.TakeAsync(ct).ConfigureAwait(false) is not { } said)
         {

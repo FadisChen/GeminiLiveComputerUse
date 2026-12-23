@@ -42,7 +42,7 @@ public partial class HudWindow : Window
         var saved = new Settings(); // starting a task says what is wrong with a broken file
         try { saved = Settings.Load(); }
         catch (CommandException) { }
-        (saved.Voice switch { VoiceMode.Off => VoiceOff, VoiceMode.All => VoiceAll, _ => VoiceResult }).IsChecked = true;
+        (saved.Voice == VoiceMode.Off ? VoiceOff : VoiceResult).IsChecked = true;
         ImportantOnly.IsChecked = saved.Confirm == ConfirmMode.Important;
         Loaded += (_, _) =>
         {
@@ -385,7 +385,7 @@ public partial class HudWindow : Window
     private Settings LoadSettings()
     {
         var settings = Settings.Load();
-        var voice = VoiceOff.IsChecked == true ? VoiceMode.Off : VoiceAll.IsChecked == true ? VoiceMode.All : VoiceMode.Result;
+        var voice = VoiceOff.IsChecked == true ? VoiceMode.Off : VoiceMode.Result;
         var confirm = ImportantOnly.IsChecked == true ? ConfirmMode.Important : ConfirmMode.All;
         if (settings.Voice == voice && settings.Confirm == confirm) return settings;
         settings = settings with { Voice = voice, Confirm = confirm };

@@ -45,7 +45,6 @@ public sealed record ServerMessage
     public bool TurnComplete { get; init; }
     /// <summary>Everything was generated; the turn can end later, once it would have been heard.</summary>
     public bool GenerationComplete { get; init; }
-    public bool Interrupted { get; init; }
     /// <summary>Speech, 24 kHz 16-bit mono; null when the message has none.</summary>
     public byte[]? Audio { get; init; }
     public string? Transcript { get; init; }
@@ -156,7 +155,6 @@ public static class LiveProtocol
             HasModelTurn = content?["modelTurn"] is not null,
             TurnComplete = Flag(content?["turnComplete"]),
             GenerationComplete = Flag(content?["generationComplete"]),
-            Interrupted = Flag(content?["interrupted"]),
             Audio = Speech(content?["modelTurn"]?["parts"]),
             Transcript = content?["outputTranscription"]?["text"]?.ToString(),
             Usage = m["usageMetadata"] is JsonObject u

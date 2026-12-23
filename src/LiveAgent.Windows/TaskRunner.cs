@@ -35,7 +35,7 @@ public static class TaskRunner
             status(text);
         }
         var goal = request.Goal;
-        string Instruction(string? goal) => AgentPrompt.Instruction(goal, !request.Execute, speak: settings.Voice == VoiceMode.All);
+        string Instruction(string? goal) => AgentPrompt.Instruction(goal, !request.Execute);
         var goals = new GoalSource(Instruction, request.Speech is null ? request.Goal : null, request.Speech,
             heard => { goal = heard; onGoal?.Invoke(heard); }, interjection);
         var setup = request.Speech is null
@@ -48,7 +48,7 @@ public static class TaskRunner
             {
                 onStep(s);
                 log.Write(journal.Step(s));
-            }, speaker: settings.Voice == VoiceMode.All ? speaker : null, goals: goals);
+            }, goals: goals);
         RunResult result;
         try { result = await loop.RunAsync(ct).ConfigureAwait(false); }
         catch (Exception e) when (e is not CommandException && !ct.IsCancellationRequested)

@@ -29,15 +29,16 @@ public class LoopTests
     }
 
     [Fact]
-    public async Task Acts_then_sends_the_new_frame_before_the_result()
+    public async Task Acts_then_sends_the_new_frame_with_the_result()
     {
         var (result, server) = await Run((c, _, n) => c.Say(n == 1 ? Click("a") : Finish));
         Assert.Equal(RunStatus.Done, result.Status);
         Assert.Single(_desktop.Executed);
         var sent = server.Sent.ToList();
         Assert.NotNull(sent[1]["clientContent"]!["turns"]![0]!["parts"]![0]!["inlineData"]);
-        Assert.NotNull(sent[2]["realtimeInput"]!["video"]);
-        Assert.Equal("a", sent[3]["toolResponse"]!["functionResponses"]![0]!["id"]!.ToString());
+        var answer = sent[2]["toolResponse"]!["functionResponses"]![0]!;
+        Assert.Equal("a", answer["id"]!.ToString());
+        Assert.NotNull(answer["parts"]![0]!["inlineData"]);
     }
 
     [Fact]
@@ -134,7 +135,7 @@ public class LoopTests
     {
         var (_, server) = await Run((c, _, n) => { if (n == 1) { _desktop.Shade = 200; c.Say(Click("a")); } else c.Say(Finish); });
         Assert.Empty(_desktop.Executed);
-        Assert.Contains(server.Sent, m => m["realtimeInput"]?["video"] is not null);
+        Assert.Contains(server.Sent, m => m["toolResponse"]?["functionResponses"]![0]!["parts"] is not null);
     }
 
     [Fact]

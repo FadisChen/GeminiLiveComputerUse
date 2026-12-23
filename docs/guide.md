@@ -65,7 +65,7 @@ sequenceDiagram
     L->>S: 再擷取一次，目標附近有沒有變
     L->>E: 執行
     L->>S: 等畫面穩定
-    L->>M: 新畫面與 toolResponse
+    L->>M: toolResponse（附新畫面）
 ```
 
 幾個重點：

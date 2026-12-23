@@ -33,7 +33,7 @@ public sealed class WindowsSpeaker(Action<string> log) : ISpeaker, IDisposable
         }
     }
 
-    public void Clear()
+    private void Clear()
     {
         lock (_lock) _queue?.ClearBuffer();
     }

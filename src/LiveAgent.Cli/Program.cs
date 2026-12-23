@@ -36,7 +36,7 @@ int Help()
           run "目標" [選項]         執行任務，預設試行（不操作電腦）
               --execute             實際操作電腦
               --max-steps <n>       每執行 n 步詢問是否繼續，預設 100
-              --voice <模式>        off 不出聲、result 只報結果（預設）、all 全程播放
+              --voice <模式>        off 不出聲、result 只報結果（預設）
               --confirm <模式>      all 有疑慮就確認（預設）、important 只確認付款、送出、刪除等
 
         任務中按 Esc 停止。
@@ -114,7 +114,7 @@ async Task<int> RunAsync(string goal, string[] options)
     for (var i = 0; i < options.Length; i++)
         if (options[i] == "--execute") execute = true;
         else if (options[i] == "--max-steps" && i + 1 < options.Length && int.TryParse(options[++i], out var n) && n > 0) maxSteps = n;
-        else if (options[i] == "--voice" && i + 1 < options.Length && options[i + 1] is "off" or "result" or "all") voice = Enum.Parse<VoiceMode>(options[++i], ignoreCase: true);
+        else if (options[i] == "--voice" && i + 1 < options.Length && options[i + 1] is "off" or "result") voice = Enum.Parse<VoiceMode>(options[++i], ignoreCase: true);
         else if (options[i] == "--confirm" && i + 1 < options.Length && options[i + 1] is "all" or "important") confirm = Enum.Parse<ConfirmMode>(options[++i], ignoreCase: true);
         else throw new CommandException($"無法辨識的選項：{options[i]}");
 

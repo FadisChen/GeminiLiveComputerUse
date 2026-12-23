@@ -10,9 +10,7 @@ public class SpeechTests
     {
         public List<byte> Played { get; } = [];
         public List<string> Said { get; } = [];
-        public int Cleared { get; private set; }
         public void Play(byte[] pcm) => Played.AddRange(pcm);
-        public void Clear() => Cleared++;
         public Task DrainAsync(CancellationToken ct) => Task.CompletedTask;
         public Task SayAsync(string text, CancellationToken ct) { Said.Add(text); return Task.CompletedTask; }
     }
@@ -24,18 +22,17 @@ public class SpeechTests
     private readonly FakeSpeaker _speaker = new();
 
     /// <summary>A task that finishes at once, then the report; <paramref name="afterFinish"/> is the server's reaction to being asked to speak.</summary>
-    private async Task<(RunResult, FakeServer)> Run(Action<FakeServer.Connection> afterFinish, bool hearAll = false, string beforeFinish = "")
+    private async Task<(RunResult, FakeServer)> Run(Action<FakeServer.Connection> afterFinish)
     {
         var server = new FakeServer((c, m) =>
         {
             if (m["toolResponse"] is not null) { afterFinish(c); return; }
-            if (beforeFinish.Length > 0) c.Say(beforeFinish);
             c.Say(Finish);
         });
         var desktop = new FakeDesktop();
         var meter = new TokenMeter(60000);
         await using var client = new LiveClient(server.Create, "k", new LiveSetup("m", "目標", [], MediaResolution.High, 16000, 8000));
-        var loop = new AgentLoop(client, desktop, desktop, desktop, meter, new AgentOptions(), speaker: hearAll ? _speaker : null);
+        var loop = new AgentLoop(client, desktop, desktop, desktop, meter, new AgentOptions());
         var result = await loop.RunAsync(default);
         await new SpokenReport(client, meter, _speaker, FrameDelivery.FrameThenResponse) { Patience = TimeSpan.FromMilliseconds(200) }
             .RunAsync(result, loop.FinishCalls, default).WaitAsync(TimeSpan.FromSeconds(10));
@@ -74,15 +71,6 @@ public class SpeechTests
         Assert.Single(_speaker.Said);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Speech_during_the_task_is_heard_only_when_chosen(bool all)
-    {
-        await Run(c => { c.Say(Audio(9, 9)); c.Say(Generated); }, all, Audio(1, 1));
-        Assert.Equal(all ? [1, 1, 9, 9] : [9, 9], _speaker.Played);
-    }
-
     [Fact]
     public async Task A_task_the_model_did_not_end_is_read_by_Windows()
     {
@@ -95,12 +83,5 @@ public class SpeechTests
     public void Damaged_or_other_data_is_not_played()
     {
         Assert.Null(LiveProtocol.Parse("""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm","data":"%%"}},{"inlineData":{"mimeType":"image/png","data":"AAAA"}},{"text":"x"}]}}}""")!.Audio);
-    }
-
-    [Fact]
-    public void The_model_is_only_told_to_speak_when_it_will_be_heard()
-    {
-        Assert.Contains("不要說話、", AgentPrompt.Instruction("g", false));
-        Assert.DoesNotContain("不要說話、", AgentPrompt.Instruction("g", false, speak: true));
     }
 }

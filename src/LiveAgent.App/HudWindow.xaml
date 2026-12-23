@@ -29,8 +29,7 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="語音" Width="64" />
                             <RadioButton x:Name="VoiceOff" GroupName="Voice" Content="關閉" Margin="0,0,14,0" />
-                            <RadioButton x:Name="VoiceResult" GroupName="Voice" Content="只報告結果" Margin="0,0,14,0" />
-                            <RadioButton x:Name="VoiceAll" GroupName="Voice" Content="全程播放" />
+                            <RadioButton x:Name="VoiceResult" GroupName="Voice" Content="只報告結果" />
                         </StackPanel>
                         <CheckBox x:Name="ImportantOnly" Margin="0,10,0,0" Content="只在付款、送出、刪除等重要動作時確認(_I)" ToolTip="未勾選時，任何有疑慮的動作都會詢問" />
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">

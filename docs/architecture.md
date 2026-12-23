@@ -40,7 +40,7 @@ Core 不參考任何 Windows API。
 | 欄位 | 值 |
 |---|---|
 | `model` | `models/gemini-4-live`（設定項） |
-| `generationConfig.responseModalities` | `["AUDIO"]`，依語音設定播放 |
+| `generationConfig.responseModalities` | `["AUDIO"]`，任務中的聲音不播放，只有結束時的說明依語音設定播放 |
 | `generationConfig.mediaResolution` | 預設 high，由 `grounding` 決定 |
 | `thinkingConfig` | 不設（即 MINIMAL，才能用 `BLOCKING`） |
 | `tools[].functionDeclarations[].behavior` | `BLOCKING` |
@@ -51,12 +51,12 @@ Core 不參考任何 Windows API。
 
 ## 資料流（一步）
 
-1. `IScreen` 擷取主螢幕，縮到寬 1440（初始值），記下 frame 編號與縮放比例，經 `realtimeInput.video` 送出。
+1. `IScreen` 擷取主螢幕，縮到寬 1440（初始值），記下 frame 編號與縮放比例。第一張隨開場的 `clientContent` 送出，之後的隨工具結果送出（步驟 6）；心跳影格用 `realtimeInput.video`。
 2. 模型回 `toolCall`。
 3. 驗證參數；0–999 座標換成實體像素（程序宣告 PerMonitorV2 DPI 感知）。
 4. `IExecutor` hit-test 取得該點元素；安全規則判斷，需要時詢問使用者。
 5. 比對目標附近的目前畫面與模型看到的 frame；差異過大就不執行，改送新影格並回報「畫面已改變」。
-6. 執行 → 等畫面穩定（最多 3 秒）→ 送新影格 → 送 `toolResponse`。三種送法由 settings.json 的 `Delivery` 選擇，`freshness` 通過時自動寫入。
+6. 執行 → 等畫面穩定（最多 3 秒）→ 送新影格 → 把新影格放在 `toolResponse.functionResponses[].parts` 送出。三種送法由 settings.json 的 `Delivery` 選擇（預設 `ResponsePart`），`freshness` 通過時自動寫入。
 7. `finish`、沒有進展、使用者不繼續、Esc 或錯誤時結束。
 
 結果核對：實際操作時，做過動作後的第一次 `finish(success=true)` 不會結束任務。程式附上最新畫面，請模型逐項核對；之後又執行了動作，下一次成功宣告會再核對一次，每個任務最多 3 次。`success=false` 與試行模式不核對。
@@ -124,7 +124,7 @@ Core 不參考任何 Windows API。
 2. 模型呼叫 `set_goal(goal)` 寫下聽到的目標；HUD 顯示後才繼續，不計步數。聽不清楚就以 `finish` 或空的目標結束。
 3. **執行**：`LiveClient.Restart` 開一個與打字任務相同 setup 的新 session，送出目前畫面。之後的壓縮與重連和打字任務一樣。
 
-聽目標的 session 不用來執行任務：實測一次，它沒有讀到工具回應前送的影格（打字 session 同一送法未做對照，見 [decisions.md](decisions.md)）。
+聽目標的 session 不用來執行任務：實測一次，它沒有讀到工具回應前送的影格（打字 session 的 `probe freshness` 結果見 [decisions.md](decisions.md)）。
 
 麥克風另有一次性的告知與同意（`consent-microphone.json`），第一次按住時詢問。
 
@@ -137,7 +137,7 @@ Core 不參考任何 Windows API。
 ## 任務中插話
 
 - 按住 `F7` 說話，或短按 `F7` 打字、Enter 送出、再短按取消。HUD 此時滑鼠穿透，麥克風鈕不能用；等待確認時說話鍵不作用。
-- `Interjection`（Core）：按下後任務暫停，模型的下一個呼叫（含 `finish`）與尚未執行的動作都先等使用者說完，模型語音停止。取消則照常繼續，執行前仍會比對畫面。
+- `Interjection`（Core）：按下後任務暫停，模型的下一個呼叫（含 `finish`）與尚未執行的動作都先等使用者說完。取消則照常繼續，執行前仍會比對畫面。
 - 送出後丟掉原 session，用 `LiveClient.Restart` 開新的，附上已執行的動作與進度：
   - 打字：併入 `systemInstruction` 的目標。
   - 說話：先開一個只聽的 session（目標加上原目標），模型以 `set_goal` 寫下更新後的完整目標，再開執行用的 session。聽不清楚則照原目標繼續。
@@ -147,7 +147,7 @@ Core 不參考任何 Windows API。
 
 ## 語音
 
-`settings.json` 的 `Voice`：`Off` 不出聲；`Result`（預設）只報告結果；`All` 連同任務中模型說的話一起播放，提示詞也改為允許在新階段或遇到狀況時說一句話。沒有選擇播放的聲音不保存。模型說話以提示詞指定台灣國語口語；備援的 Windows 語音照文字結果朗讀。
+`settings.json` 的 `Voice`：`Off` 不出聲；`Result`（預設）只報告結果；任務進行中提示詞要求模型不說話，收到的聲音不播放也不保存。模型說話以提示詞指定台灣國語口語；備援的 Windows 語音照文字結果朗讀。
 
 結束時（`SpokenReport`）：
 

@@ -6,18 +6,14 @@ namespace LiveAgent.Core.Agent;
 public enum VoiceMode
 {
     Off,
-    /// <summary>Only how the task ended.</summary>
+    /// <summary>How the task ended; nothing is said while it runs.</summary>
     Result,
-    /// <summary>Also what the model says while it works.</summary>
-    All,
 }
 
 public interface ISpeaker
 {
     /// <summary>Queues 24 kHz 16-bit mono speech of the model.</summary>
     void Play(byte[] pcm);
-    /// <summary>Drops what has not been heard yet.</summary>
-    void Clear();
     /// <summary>Returns once everything queued has been heard.</summary>
     Task DrainAsync(CancellationToken ct);
     /// <summary>Reads a text with the voice of Windows, for when the model cannot speak.</summary>
