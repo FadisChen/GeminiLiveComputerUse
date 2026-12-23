@@ -145,21 +145,24 @@ public class LoopTests
         Assert.Empty(_desktop.Executed);
     }
 
-    [Fact]
-    public async Task Wrong_button_returns_fresh_coordinates_then_only_the_corrected_click_runs()
+    [Theory]
+    [InlineData("複製", "退格鍵", "複製")]
+    [InlineData("按上一頁", "下一頁按鈕", "上一頁")]
+    [InlineData("按下一頁", "上一頁按鈕", "下一頁")]
+    public async Task Wrong_button_returns_fresh_coordinates_then_only_the_corrected_click_runs(string label, string wrong, string correct)
     {
-        _desktop.Element = _desktop.Element! with { Name = "退格鍵" };
+        _desktop.Element = _desktop.Element! with { Name = wrong };
         var (_, server) = await Run((c, _, n) =>
         {
-            if (n == 2) _desktop.Element = _desktop.Element! with { Name = "複製" };
-            c.Say(n switch { 1 => Click("a", target: "複製"), 2 => Click("b", 620, "複製"), _ => Finish });
+            if (n == 2) _desktop.Element = _desktop.Element! with { Name = correct };
+            c.Say(n switch { 1 => Click("a", target: label), 2 => Click("b", 620, label), _ => Finish });
         }, new AgentOptions { DryRun = false, Confirm = ConfirmMode.Important });
 
         Assert.Equal(620, Assert.IsType<ClickAction>(Assert.Single(_desktop.Executed)).Target.X);
         Assert.Empty(_desktop.Asked);
         var answer = server.Sent.ElementAt(2)["toolResponse"]!["functionResponses"]![0]!;
         Assert.NotNull(answer["parts"]);
-        Assert.Contains("退格鍵", answer["response"]!["error"]!.ToString());
+        Assert.Contains(wrong, answer["response"]!["error"]!.ToString());
         Assert.Equal("清單", answer["response"]!["elements"]!.ToString());
     }
 

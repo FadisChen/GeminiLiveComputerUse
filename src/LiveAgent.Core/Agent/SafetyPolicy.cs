@@ -135,6 +135,9 @@ public static class SafetyPolicy
         if (label.Contains(name, StringComparison.OrdinalIgnoreCase) || name.Contains(label, StringComparison.OrdinalIgnoreCase)) return true;
         if (Spoken.TryGetValue(name.Trim(), out var symbol))
             return label.Contains(symbol) || (symbol == "×" && label.Contains('*')) || (symbol == "÷" && label.Contains('/')) || (symbol == "-" && label.Contains('−'));
+        // Opposite page controls share 一頁, which would pass the loose character check below.
+        if ((label.Contains("上一頁") && name.Contains("下一頁")) ||
+            (label.Contains("下一頁") && name.Contains("上一頁"))) return false;
         const string generic = "按鈕選單項目連結圖示欄位標籤的";
         if (label.Any(c => c >= 0x4E00 && c <= 0x9FFF && !generic.Contains(c) && name.Contains(c))) return true;
         return label.Split([' ', '-', '_', '.', ',', '(', ')', '「', '」'], StringSplitOptions.RemoveEmptyEntries)
