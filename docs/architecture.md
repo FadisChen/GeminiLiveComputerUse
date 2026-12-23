@@ -124,7 +124,7 @@ Core 不參考任何 Windows API。
 2. 模型呼叫 `set_goal(goal)` 寫下聽到的目標；HUD 顯示後才繼續，不計步數。聽不清楚就以 `finish` 或空的目標結束。
 3. **執行**：`LiveClient.Restart` 開一個與打字任務相同 setup 的新 session，送出目前畫面。之後的壓縮與重連和打字任務一樣。
 
-聽目標的 session 不用來執行任務：實測它看不到工具回應前送的影格（見 [decisions.md](decisions.md)）。
+聽目標的 session 不用來執行任務：實測一次，它沒有讀到工具回應前送的影格（打字 session 同一送法未做對照，見 [decisions.md](decisions.md)）。
 
 麥克風另有一次性的告知與同意（`consent-microphone.json`），第一次按住時詢問。
 

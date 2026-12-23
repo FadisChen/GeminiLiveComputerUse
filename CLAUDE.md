@@ -6,6 +6,7 @@
 
 - 改程式前：[docs/architecture.md](docs/architecture.md)、[docs/features.md](docs/features.md)。
 - 改變做法或實測後：[docs/decisions.md](docs/decisions.md)。
+- 給新加入工程師的教學：[docs/guide.md](docs/guide.md)。流程、分層或 HUD 狀態改變時同步更新。
 
 改到文件描述的行為時，文件與程式放在同一個 commit。
 

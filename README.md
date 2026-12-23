@@ -31,4 +31,6 @@ $la = "src\LiveAgent.Cli\bin\Debug\net10.0-windows10.0.22000.0\LiveAgent.Cli.exe
 
 `grounding` 與 `freshness` 通過時會把最佳設定寫入 `%APPDATA%\LiveAgent\settings.json`。通過條件見 [docs/features.md](docs/features.md)。
 
+想了解架構與流程，從 [docs/guide.md](docs/guide.md) 開始。
+
 畫面會傳給 Google；免費層內容會用於改進產品。執行前請關閉含個人或機密資料的視窗。
