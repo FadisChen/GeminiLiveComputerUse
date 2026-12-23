@@ -8,7 +8,7 @@ public sealed record TaskRequest(string Goal, bool Execute, int MaxSteps);
 public sealed record TaskOutcome(RunResult Result, long Tokens, string LogPath)
 {
     public string Title => Result.Status switch { RunStatus.Done => "完成", RunStatus.Failed => "未完成", _ => "已停止" };
-    public string Numbers => $"步數 {Result.Steps}，重新連線 {Result.Resyncs} 次，累計 {Tokens:N0} tokens。紀錄：{LogPath}";
+    public string Numbers => $"步數 {Result.Steps}，重新連線 {Result.Resyncs} 次，{(Tokens > 0 ? $"累計 {Tokens:N0} tokens" : "token 用量未取得")}。紀錄：{LogPath}";
     public string Describe() => $"{Title}：{Result.Summary}\n{Numbers}";
 }
 
@@ -26,7 +26,7 @@ public static class TaskRunner
         await using var client = new LiveClient(() => new WebSocketLiveTransport(), key,
             settings.Setup(AgentPrompt.Instruction(request.Goal, !request.Execute, speak: settings.Voice == VoiceMode.All), AgentPrompt.Tools()), log: status);
         var loop = new AgentLoop(client, new DesktopScreen(settings.Area, settings.MaxWidth), executor, approvals, meter,
-            new AgentOptions { DryRun = !request.Execute, MaxSteps = request.MaxSteps, Delivery = settings.Delivery }, status: status,
+            new AgentOptions { DryRun = !request.Execute, MaxSteps = request.MaxSteps, Confirm = settings.Confirm, Delivery = settings.Delivery }, status: status,
             onStep: s =>
             {
                 onStep(s);
@@ -37,10 +37,12 @@ public static class TaskRunner
         log.Write(new { status = result.Status.ToString(), result.Steps, result.Resyncs, meter.Total });
         var outcome = new TaskOutcome(result, meter.Total, log.FilePath);
         onResult(outcome);
-        if (speaker is not null && !ct.IsCancellationRequested)
+        if (!ct.IsCancellationRequested)
             try { await new SpokenReport(client, meter, speaker, settings.Delivery, status).RunAsync(result, loop.FinishCalls, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { } // Esc: enough heard
-        return outcome;
+        // The usage of the last turn only arrives now.
+        log.Write(new { meter.Total, usage = meter.LastReport });
+        return outcome with { Tokens = meter.Total };
     }
 }
 

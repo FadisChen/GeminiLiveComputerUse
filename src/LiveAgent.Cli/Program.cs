@@ -37,6 +37,7 @@ int Help()
               --execute             實際操作電腦
               --max-steps <n>       每執行 n 步詢問是否繼續，預設 100
               --voice <模式>        off 不出聲、result 只報結果（預設）、all 全程播放
+              --confirm <模式>      all 有疑慮就確認（預設）、important 只確認付款、送出、刪除等
 
         任務中按 Esc 停止。
         """);
@@ -109,15 +110,18 @@ async Task<int> RunAsync(string goal, string[] options)
     var execute = false;
     var maxSteps = 100;
     VoiceMode? voice = null;
+    ConfirmMode? confirm = null;
     for (var i = 0; i < options.Length; i++)
         if (options[i] == "--execute") execute = true;
         else if (options[i] == "--max-steps" && i + 1 < options.Length && int.TryParse(options[++i], out var n) && n > 0) maxSteps = n;
         else if (options[i] == "--voice" && i + 1 < options.Length && options[i + 1] is "off" or "result" or "all") voice = Enum.Parse<VoiceMode>(options[++i], ignoreCase: true);
+        else if (options[i] == "--confirm" && i + 1 < options.Length && options[i + 1] is "all" or "important") confirm = Enum.Parse<ConfirmMode>(options[++i], ignoreCase: true);
         else throw new CommandException($"無法辨識的選項：{options[i]}");
 
     var key = RequireKey();
     var settings = Settings.Load();
     if (voice is { } v) settings = settings with { Voice = v };
+    if (confirm is { } c) settings = settings with { Confirm = c };
     RequireConsent();
     using var stop = new CancellationTokenSource();
     using var escape = new EscapeWatch(stop.Cancel);
@@ -130,5 +134,6 @@ async Task<int> RunAsync(string goal, string[] options)
         outcome = await TaskRunner.RunAsync(new TaskRequest(goal, execute, maxSteps), key, settings, new DialogApproval(), Status,
             s => Status($"第 {s.Step} 步 {s.Description} → {s.Outcome}"),
             o => { hidden.Dispose(); Console.WriteLine("\n" + o.Describe()); }, stop.Token);
+    Console.WriteLine(outcome.Numbers);
     return outcome.Result.Status == RunStatus.Done ? 0 : 1;
 }

@@ -21,6 +21,9 @@ public sealed record Settings
     /// <summary>What is said out loud.</summary>
     public VoiceMode Voice { get; init; } = VoiceMode.Result;
 
+    /// <summary>Which actions wait for the user's yes.</summary>
+    public ConfirmMode Confirm { get; init; } = ConfirmMode.All;
+
     public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiveAgent");
     private static string File_ => Path.Combine(Folder, "settings.json");
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };

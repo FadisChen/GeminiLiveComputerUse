@@ -11,6 +11,9 @@ public sealed record RunResult(RunStatus Status, string Summary, int Steps, int 
 public sealed record AgentOptions
 {
     public bool DryRun { get; init; } = true;
+    public ConfirmMode Confirm { get; init; } = ConfirmMode.All;
+    /// <summary>Ask the model to check a success against the screen before the task ends.</summary>
+    public bool VerifySuccess { get; init; } = true;
     /// <summary>After this many steps the user is asked whether to go on, and again after as many more.</summary>
     public int MaxSteps { get; init; } = 100;
     public FrameDelivery Delivery { get; init; } = FrameDelivery.FrameThenResponse;
@@ -39,6 +42,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private const double CompressedShare = 0.75;
     private const int MaxNudges = 2;
     private const int MaxNotes = 300;
+    private const int MaxChecks = 3;
     private static readonly TimeSpan TurnGrace = TimeSpan.FromSeconds(5);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -53,6 +57,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private int _lastPrompt;
     private bool _forgot;
     private int _steps;
+    /// <summary>How many actions had been performed when the model was last asked to check its success.</summary>
+    private int _checked;
+    private int _checks;
     private int _resyncs;
 
     /// <summary>The calls with which the model ended the task; they are not answered yet.</summary>
@@ -134,6 +141,12 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         var parsed = ActionParser.Parse(call.Name, call.Args);
         if (parsed.Action is FinishAction finish)
         {
+            // A claim of success is checked once against the screen as it is now, and again after further actions.
+            if (finish.Success && options.VerifySuccess && !options.DryRun && _checked != _performed.Count && _checks < MaxChecks)
+            {
+                await AskToVerifyAsync(calls, ct).ConfigureAwait(false);
+                return null;
+            }
             FinishCalls = calls;
             return End(finish.Success ? RunStatus.Done : RunStatus.Failed, (options.DryRun ? "【試行】" : "") + finish.Summary);
         }
@@ -193,6 +206,27 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         return null;
     }
 
+    private async Task AskToVerifyAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
+    {
+        if (!client.Connected || client.GoAway)
+        {
+            await ResyncAsync(client.GoAway ? "伺服器要求換線" : "連線中斷", ct).ConfigureAwait(false);
+            return;
+        }
+        status?.Invoke("核對畫面上的結果");
+        _frame = screen.Capture();
+        var answers = calls.Select((c, i) => (c, new JsonObject
+        {
+            [i == 0 ? "result" : "error"] = i == 0
+                ? "任務還沒結束。請依附上的最新畫面逐項核對目標：每一項都已看得到完成的結果時，直接再呼叫 finish，不要再做其他動作；缺任何一項就繼續操作，做不到就用 success=false。答案必須是畫面上顯示的內容，不要自己推算。"
+                : "一次只能執行一個動作，這個動作沒有執行。",
+        })).ToList();
+        await PaceAsync(ct).ConfigureAwait(false);
+        client.SendToolResponse(answers, _frame.Jpeg, options.Delivery);
+        _checked = _performed.Count;
+        _checks++;
+    }
+
     private async Task<(Outcome, string?)> StepAsync(ToolCall call, AgentAction action, CancellationToken ct)
     {
         if (action is ListElementsAction) return (new(executor.ListElements(_frame, 1500), true, false), null);
@@ -211,7 +245,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         }
         var element = target?.Element is { } e ? $"{e.Role}「{e.Name}」" : null;
         var focused = action is TypeTextAction or PressKeysAction ? executor.Focused() : null;
-        var safety = SafetyPolicy.Evaluate(action, target, focused);
+        var safety = SafetyPolicy.Evaluate(action, target, focused).In(options.Confirm);
         if (safety.Verdict == Verdict.Refuse) return (new("已擋下：" + safety.Reason, false, false), element);
         if (options.DryRun)
             return (new((safety.Verdict == Verdict.Confirm ? $"（實際執行時需要確認：{safety.Reason}）" : "") + "試行模式：沒有實際執行，請假設已成功並繼續規劃。", true, false), element);

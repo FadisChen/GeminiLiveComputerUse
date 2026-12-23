@@ -13,6 +13,8 @@ public sealed class TokenMeter(int budget, TimeProvider? time = null)
     public int LastTurn { get; private set; }
     public int MaxPrompt { get; private set; }
     public long Total { get; private set; }
+    /// <summary>The server's latest usage report as sent, for the run log; it holds numbers only.</summary>
+    public string? LastReport { get; private set; }
 
     /// <summary>Usage can be reported more than once for a turn: the largest report counts.</summary>
     public void Record(long epoch, Usage usage)
@@ -24,6 +26,7 @@ public sealed class TokenMeter(int budget, TimeProvider? time = null)
         else _turns[i] = (epoch, _time.GetUtcNow(), total);
         Total += total - before;
         LastTurn = total;
+        LastReport = usage.Raw.ToJsonString();
         MaxPrompt = Math.Max(MaxPrompt, usage.Prompt);
     }
 

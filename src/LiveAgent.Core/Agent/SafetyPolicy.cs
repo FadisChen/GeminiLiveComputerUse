@@ -1,8 +1,23 @@
+using System.Text.RegularExpressions;
+
 namespace LiveAgent.Core.Agent;
 
 public enum Verdict { Allow, Confirm, Refuse }
 
-public sealed record Safety(Verdict Verdict, string Reason);
+/// <summary>Which doubts are put to the user. Refusals are the same in both.</summary>
+public enum ConfirmMode
+{
+    All,
+    /// <summary>Only what may pay, send, submit, publish or delete.</summary>
+    Important,
+}
+
+/// <summary><see cref="Critical"/> marks a confirmation that no mode skips.</summary>
+public sealed record Safety(Verdict Verdict, string Reason, bool Critical = false)
+{
+    public Safety In(ConfirmMode mode) =>
+        mode == ConfirmMode.Important && Verdict == Verdict.Confirm && !Critical ? new(Verdict.Allow, "") : this;
+}
 
 /// <summary>
 /// Local, model-independent check before every action. The model's own label and what accessibility reports are both
@@ -10,13 +25,23 @@ public sealed record Safety(Verdict Verdict, string Reason);
 /// </summary>
 public static class SafetyPolicy
 {
-    private static readonly string[] SensitiveWords =
+    /// <summary>Money, something leaving the computer or something lost: asked about in every mode.</summary>
+    private static readonly string[] CriticalWords =
     [
-        "送出", "傳送", "發送", "寄出", "提交", "付款", "支付", "購買", "結帳", "下單", "訂購", "刪除", "移除", "清除", "清空",
-        "發佈", "發布", "張貼", "分享", "解除安裝", "格式化", "轉帳", "永久", "關閉", "結束", "登出", "不要儲存", "不儲存",
-        "submit", "send", "pay", "buy", "purchase", "checkout", "order", "delete", "remove", "erase", "post",
-        "publish", "share", "uninstall", "format", "transfer", "close", "exit", "quit", "sign out", "log out", "don't save",
+        "送出", "傳送", "發送", "寄出", "提交", "送件", "送單", "送審", "付款", "支付", "購買", "買單", "結帳", "下單", "下標", "訂購",
+        "訂閱", "繳費", "匯款", "轉帳", "儲值", "捐款", "刷卡", "申請", "報名", "預約", "確認", "確定", "刪除", "移除", "清除", "清空",
+        "發佈", "發布", "發表", "張貼", "分享", "解除安裝", "格式化", "永久", "不要儲存", "不儲存",
+        "submit", "send", "pay", "buy", "purchase", "checkout", "order", "subscribe", "confirm", "delete", "remove", "erase", "post",
+        "publish", "share", "uninstall", "format", "transfer", "don't save",
     ];
+
+    private static readonly string[] OtherSensitiveWords = ["關閉", "結束", "登出", "close", "exit", "quit", "sign out", "log out"];
+
+    // Only the browser's own bar: "Email address" or a form's 網址 field submits on Enter.
+    private static readonly string[] SearchWords = ["搜尋", "search", "網址與搜尋列", "網址列", "address bar", "address and search bar"];
+
+    /// <summary>A sum typed into a calculator: an operator between numbers, and nothing but arithmetic.</summary>
+    private static readonly Regex Sum = new(@"^(?=.*(\d\s*[+*×÷]\s*\(?\d|=))[\d\s+\-*/×÷().,%=]+$", RegexOptions.CultureInvariant);
 
     private static readonly HashSet<string> SafeKeys = new(StringComparer.Ordinal)
     {
@@ -46,16 +71,20 @@ public static class SafetyPolicy
             TypeTextAction t => Type(t, target, focused),
             PressKeysAction k => Keys(k.Keys, focused),
             OpenAppAction => Allow,
-            OpenUrlAction => Confirm("網址可能把資料帶到外部網站"),
+            OpenUrlAction u => Confirm("網址可能把資料帶到外部網站", critical: u.Url.PathAndQuery.Length > 200),
             _ => Confirm("未分類的動作"),
         };
     }
 
     private static Safety Click(Point at, Target? target)
     {
-        if (LooksSensitive(at.Label)) return Confirm($"「{at.Label}」看起來會送出、付款、關閉或刪除");
-        if (target?.Element is not { Interactive: true } e) return Confirm("無法確認這個位置是什麼");
-        if (LooksSensitive(e.Name)) return Confirm($"「{e.Name}」看起來會送出、付款、關閉或刪除");
+        // Critical words first, on both names: text that accessibility calls plain can still be a button.
+        var element = target?.Element;
+        if (IsCritical(at.Label)) return Confirm($"「{at.Label}」看起來會付款、送出或刪除", critical: true);
+        if (IsCritical(element?.Name)) return Confirm($"「{element!.Name}」看起來會付款、送出或刪除", critical: true);
+        if (LooksSensitive(at.Label)) return Confirm($"「{at.Label}」看起來會關閉或登出");
+        if (element is not { Interactive: true } e) return Confirm("無法確認這個位置是什麼");
+        if (LooksSensitive(e.Name)) return Confirm($"「{e.Name}」看起來會關閉或登出");
         // Fields and document areas are named after their content or not at all.
         if (!e.Editable && !Matches(at.Label, e.Name)) return Confirm($"模型說要點「{at.Label}」，但該位置是{e.Role}「{e.Name}」");
         return Allow;
@@ -66,7 +95,12 @@ public static class SafetyPolicy
         var into = t.Target is null ? focused : target?.Element;
         if (into?.IsPassword == true) return new(Verdict.Refuse, "不會在密碼欄位輸入");
         // A newline typed into a chat box or terminal acts like Enter.
-        if (t.PressEnter || t.Text.AsSpan().ContainsAny('\n', '\r')) return Confirm("輸入後按 Enter 可能送出內容");
+        var newline = t.Text.AsSpan().ContainsAny('\n', '\r');
+        if (t.PressEnter || newline)
+        {
+            var harmless = !newline && (Sum.IsMatch(t.Text) || IsSearch(t.Target?.Label) || IsSearch(into?.Name));
+            return Confirm("輸入後按 Enter 可能送出內容", critical: !harmless);
+        }
         return into is { Editable: true } ? Allow : Confirm("無法確認這個位置是輸入欄位");
     }
 
@@ -74,9 +108,12 @@ public static class SafetyPolicy
     {
         if (focused?.IsPassword == true && TypesText(keys)) return new(Verdict.Refuse, "不會在密碼欄位輸入");
         // Space presses the button that has the focus.
-        if (keys == "space" && LooksSensitive(focused?.Name)) return Confirm($"空白鍵會按下「{focused!.Name}」");
-        return SafeKeys.Contains(keys) || (keys.Length == 1 && char.IsAsciiLetterOrDigit(keys[0]))
-            ? Allow : Confirm($"{keys} 可能送出、儲存、關閉或執行指令");
+        if (keys == "space" && LooksSensitive(focused?.Name)) return Confirm($"空白鍵會按下「{focused!.Name}」", IsCritical(focused.Name));
+        if (SafeKeys.Contains(keys) || (keys.Length == 1 && char.IsAsciiLetterOrDigit(keys[0]))) return Allow;
+        var parts = keys.Split('+');
+        // Enter submits forms and sends messages; alt+s sends mail.
+        var critical = parts.Contains("delete") || keys == "alt+s" || (parts.Contains("enter") && !(keys == "enter" && IsSearch(focused?.Name)));
+        return Confirm($"{keys} 可能送出、儲存、關閉或執行指令", critical);
     }
 
     public static bool TypesText(string keys)
@@ -85,8 +122,11 @@ public static class SafetyPolicy
         return keys is "ctrl+v" or "shift+insert" || (!parts.Any(p => p is "ctrl" or "alt" or "win") && (parts[^1].Length == 1 || parts[^1] == "space"));
     }
 
-    public static bool LooksSensitive(string? name) =>
-        !string.IsNullOrWhiteSpace(name) && SensitiveWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+    public static bool LooksSensitive(string? name) => IsCritical(name) || Has(OtherSensitiveWords, name);
+    private static bool IsCritical(string? name) => Has(CriticalWords, name);
+    private static bool IsSearch(string? name) => Has(SearchWords, name) && !IsCritical(name);
+    private static bool Has(string[] words, string? name) =>
+        !string.IsNullOrWhiteSpace(name) && words.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether the model's label can mean the element: they share a Chinese character, a word of 3+ letters, or a digit/symbol.</summary>
     internal static bool Matches(string label, string name)
@@ -102,5 +142,5 @@ public static class SafetyPolicy
     }
 
     private static readonly Safety Allow = new(Verdict.Allow, "");
-    private static Safety Confirm(string why) => new(Verdict.Confirm, why);
+    private static Safety Confirm(string why, bool critical = false) => new(Verdict.Confirm, why, critical);
 }

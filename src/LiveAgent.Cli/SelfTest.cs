@@ -59,12 +59,13 @@ internal static class SelfTest
         (int, int) Point(System.Windows.Forms.Control c) { var (x, y) = Centre(c); return frame.ToNormalized(x, y); }
         var script = new Queue<string>(
         [
-            Call("click", save, """"target":"儲存""""),
-            Call("type_text", name, """"target":"姓名","text":"王小明 abc""""),
+            Call("click", save, "\"target\":\"儲存\""),
+            Call("type_text", name, "\"target\":\"姓名\",\"text\":\"王小明 abc\""),
             "DROP",
-            Call("type_text", name, """"target":"姓名","text":"王小明 abc""""), // repeated after the reconnect: must be refused
-            Call("type_text", name, """"target":"姓名","text":"李小華""""),
+            Call("type_text", name, "\"target\":\"姓名\",\"text\":\"王小明 abc\""), // repeated after the reconnect: must be refused
+            Call("type_text", name, "\"target\":\"姓名\",\"text\":\"李小華\""),
             """{"name":"finish","args":{"success":true,"summary":"已儲存"}}""",
+            """{"name":"finish","args":{"success":true,"summary":"已儲存"}}""", // once more, after being asked to check
         ]);
         var steps = new List<StepRecord>();
         await using (var client = new LiveClient(() => new ScriptedTransport(script), "none",
@@ -129,7 +130,7 @@ internal static class SelfTest
             var after = screen.Capture();
             check("小條與光框不在影像中", FrameDiff.Whole(before, after) < 0.002 && FrameDiff.Around(before, after, bar.X, bar.Y) < 0.02, "");
             check("小條與光框不搶焦點", before.Foreground == after.Foreground, "");
-            check("小條底下的位置可操作", executor.Resolve(bar.X, bar.Y).Element?.Name != "LiveAgent 狀態" && WindowsSetup.WindowAt(bar.X, bar.Y) != overlay.Bar.Handle, "");
+            check("小條底下的位置可操作", executor.Resolve(bar.X, bar.Y).Element?.Name != "LiveAgent 狀態" && WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => overlay.Bar.Handle), "");
             var wrong = form.Targets.Where(t =>
             {
                 var b = form.Bounds_(t.Control);
@@ -150,7 +151,7 @@ internal static class SelfTest
             var answered = await Task.WhenAny(question, Task.Delay(3000)) == question;
             check("用滑鼠按「拒絕」", answered && !await question, "");
             bar = CentreOf(overlay.Bar.StatusRow);
-            check("回答後小條底下的位置恢復可操作", WindowsSetup.WindowAt(bar.X, bar.Y) != overlay.Bar.Handle, "");
+            check("回答後小條底下的位置恢復可操作", WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => overlay.Bar.Handle), "");
             check("回答後焦點不變", screen.Capture().Foreground == before.Foreground, "");
         }
         finally

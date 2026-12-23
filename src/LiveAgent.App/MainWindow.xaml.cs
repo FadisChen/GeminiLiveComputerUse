@@ -19,7 +19,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         Steps.ItemsSource = _steps;
         ShowKeyStatus();
-        try { Voice.SelectedIndex = (int)Settings.Load().Voice; }
+        try
+        {
+            var saved = Settings.Load();
+            Voice.SelectedIndex = (int)saved.Voice;
+            ImportantOnly.IsChecked = saved.Confirm == ConfirmMode.Important;
+        }
         catch (CommandException) { Voice.SelectedIndex = (int)VoiceMode.Result; } // starting a task says what is wrong with the file
         Goal.Focus();
     }
@@ -29,8 +34,9 @@ public partial class MainWindow : Window
     {
         var settings = Settings.Load();
         var voice = (VoiceMode)Voice.SelectedIndex;
-        if (settings.Voice == voice) return settings;
-        settings = settings with { Voice = voice };
+        var confirm = ImportantOnly.IsChecked == true ? ConfirmMode.Important : ConfirmMode.All;
+        if (settings.Voice == voice && settings.Confirm == confirm) return settings;
+        settings = settings with { Voice = voice, Confirm = confirm };
         settings.Save();
         return settings;
     }
@@ -103,10 +109,11 @@ public partial class MainWindow : Window
             overlay.Show();
             var request = new TaskRequest(goal, Execute.IsChecked == true, maxSteps);
             // Off this thread: looking at the screen and at accessibility blocks.
-            await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
+            var final = await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
                 s => Dispatcher.BeginInvoke(() => _steps.Add(s)),
                 // Shown before it is spoken; the bar and the frame are for the work, which is over.
                 o => Dispatcher.BeginInvoke(() => { overlay.Dispose(); ShowResult(o, !request.Execute); }), stop.Token));
+            ResultNumbers.Text = final.Numbers;
         }
         finally
         {

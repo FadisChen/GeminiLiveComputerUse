@@ -21,6 +21,7 @@ public class LoopTests
         await using var client = new LiveClient(server.Create, "k", new LiveSetup("m", "目標", [], MediaResolution.High, 16000, 8000));
         var quick = (options ?? new AgentOptions { DryRun = false }) with
         {
+            VerifySuccess = false, // FinishTests covers the check
             SettleFirst = TimeSpan.Zero, AfterApproval = TimeSpan.Zero, SettlePoll = TimeSpan.FromMilliseconds(1), SettleMax = TimeSpan.FromMilliseconds(20), ReplyTimeout = TimeSpan.FromMilliseconds(300),
         };
         var loop = new AgentLoop(client, _desktop, _desktop, _desktop, new TokenMeter(60000), quick);
@@ -141,6 +142,13 @@ public class LoopTests
     {
         await Run((c, _, n) => { if (n == 1) { _desktop.Foreground = 2; c.Say(Call("a", "press_keys", """{"keys":"ctrl+a"}""")); } else c.Say(Finish); });
         Assert.Empty(_desktop.Executed);
+    }
+
+    [Fact]
+    public async Task Important_mode_still_asks_before_deleting()
+    {
+        await Run((c, _, n) => c.Say(n == 1 ? Click("a", target: "刪除") : Finish), new AgentOptions { DryRun = false, Confirm = ConfirmMode.Important });
+        Assert.Single(_desktop.Asked);
     }
 
     [Fact]
