@@ -131,6 +131,7 @@ public static class WindowsSetup
     /// <summary>Physical pixels everywhere: must run before any window or screen call.</summary>
     public static void UsePhysicalPixels() => Native.SetProcessDpiAwarenessContext(-4 /* PER_MONITOR_AWARE_V2 */);
     public static bool BringToFront(nint window) => Native.BringToFront(window);
+    public static nint Foreground() => Native.GetForegroundWindow();
     /// <summary>The top-level window a click at this point goes to.</summary>
     public static nint WindowAt(int x, int y) => Native.GetAncestor(Native.WindowFromPoint(new System.Drawing.Point(x, y)), Native.GA_ROOT);
     /// <summary>The sign-in screen covers the desktop: nothing can be brought to front, clicked or typed.</summary>

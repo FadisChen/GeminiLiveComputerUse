@@ -107,6 +107,11 @@
                 </DockPanel>
             </StackPanel>
 
+            <StackPanel x:Name="SteerPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                <TextBlock Text="補充指示：Enter 送出，再按一次說話鍵取消" FontSize="12" Foreground="{StaticResource Amber}" Margin="0,0,0,4" />
+                <TextBox x:Name="SteerBox" MaxLength="500" KeyDown="OnSteerKey" AutomationProperties.Name="補充指示" />
+            </StackPanel>
+
             <StackPanel x:Name="Question" Visibility="Collapsed">
                 <TextBlock x:Name="QuestionTitle" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource Amber}" />
                 <TextBlock x:Name="ActionText" TextWrapping="Wrap" MaxHeight="120" TextTrimming="CharacterEllipsis" Margin="0,8,0,0" />

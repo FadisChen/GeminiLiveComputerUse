@@ -27,10 +27,12 @@ public sealed record AgentOptions
 }
 
 /// <summary>
-/// A goal the user spoke. <paramref name="InstructionFor"/> makes the system instruction once the model has written the
-/// goal down, and <paramref name="OnGoal"/> shows it before anything is done.
+/// Where the goal comes from and how it can change: typed or spoken at the start, and added to during the task.
+/// <paramref name="InstructionFor"/> makes the system instruction for a goal; <paramref name="OnGoal"/> shows a goal the
+/// model wrote down, before anything is done for it.
 /// </summary>
-public sealed record SpokenGoal(byte[] Pcm, Func<string, string> InstructionFor, Action<string>? OnGoal = null);
+public sealed record GoalSource(Func<string, string> InstructionFor, string? Typed = null, byte[]? Speech = null,
+    Action<string>? OnGoal = null, Interjection? Interjection = null);
 
 /// <summary>One attempted action, for the console and the run log.</summary>
 public sealed record StepRecord(int Step, string Description, string Log, string Outcome, bool Performed, string? Element, int ContextTokens, int TokensPerMinute);
@@ -42,7 +44,7 @@ public sealed record StepRecord(int Step, string Description, string Log, string
 /// </summary>
 public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor executor, IApprovalGate approvals, TokenMeter meter,
     AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null, ISpeaker? speaker = null,
-    SpokenGoal? spoken = null)
+    GoalSource? goals = null)
 {
     private const double StaleShare = 0.15;
     private const double SettledShare = 0.002;
@@ -57,7 +59,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly List<string> _performed = [];
-    private readonly ProgressWatch _progress = new();
+    private ProgressWatch _progress = new();
     private int _limit = options.MaxSteps;
     private Frame _frame = null!;
     private AgentAction? _last;
@@ -71,13 +73,15 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private int _checked;
     private int _checks;
     private int _resyncs;
-    /// <summary>The spoken goal as the model wrote it down; null until then.</summary>
-    private string? _goal;
+    /// <summary>The goal in words; null while it is only in the first recording.</summary>
+    private string? _goal = goals?.Typed;
+    /// <summary>The recording the current session is writing down; null in a session that carries the task out.</summary>
+    private byte[]? _hearing = goals?.Speech;
 
     /// <summary>The calls with which the model ended the task; they are not answered yet.</summary>
     public IReadOnlyList<ToolCall> FinishCalls { get; private set; } = [];
 
-    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null, bool ConnectionFault = false);
+    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null, bool ConnectionFault = false, bool Superseded = false);
 
     public async Task<RunResult> RunAsync(CancellationToken ct)
     {
@@ -86,8 +90,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             await client.ConnectAsync(ct).ConfigureAwait(false);
             _frame = screen.Capture();
             // A spoken task sends the speech alone: the picture goes to the session that carries it out.
-            if (spoken is null) client.SendTurn(Opening, _frame.Jpeg);
-            else client.SendSpeech(spoken.Pcm);
+            if (_hearing is null) client.SendTurn(Opening, _frame.Jpeg);
+            else client.SendSpeech(_hearing);
             return await LoopAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return End(RunStatus.Cancelled, "已停止任務。"); }
@@ -112,6 +116,12 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
 
             if (inbound is null)
             {
+                // Silence while the user is speaking up is not the model's fault.
+                if (await SteerAsync(ct).ConfigureAwait(false))
+                {
+                    (nudges, turnEnded) = (0, false);
+                    continue;
+                }
                 if (++nudges > MaxNudges) return End(RunStatus.Failed, "模型沒有呼叫工具，任務停止。");
                 // A turn that ended without a call needs a push; plain silence more likely means a stuck connection.
                 if (!turnEnded && nudges > 1) await ResyncAsync("模型沒有回應", ct).ConfigureAwait(false);
@@ -152,7 +162,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private async Task<RunResult?> HandleAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
     {
         var call = calls[0];
-        if (spoken is not null && await HandleGoalAsync(calls, ct).ConfigureAwait(false) is { Handled: true } goal) return goal.End;
+        // Before anything, also before finish: what the user adds can change what the call should be.
+        if (await SteerAsync(ct).ConfigureAwait(false)) return null;
+        if (_hearing is not null && await HandleGoalAsync(calls, ct).ConfigureAwait(false) is { Handled: true } heard) return heard.End;
         var parsed = ActionParser.Parse(call.Name, call.Args);
         if (parsed.Action is FinishAction finish)
         {
@@ -192,6 +204,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             }
             onStep?.Invoke(new StepRecord(_steps, action.Describe(), action.Log(), outcome.Message, outcome.Performed, element, meter.LastTurn, meter.InWindow()));
             if (outcome.Stop is { } stop) return End(RunStatus.Cancelled, stop);
+            // The session that asked for this action is gone.
+            if (outcome.Superseded) return null;
         }
 
         if (outcome.Performed) await SettleAsync(ct).ConfigureAwait(false);
@@ -222,14 +236,13 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         return null;
     }
 
-    /// <summary>The first calls of a spoken task: nothing is done until the goal is written down and shown.</summary>
+    /// <summary>A session that hears a recording: nothing is done until the goal is written down and shown.</summary>
     private async Task<(bool Handled, RunResult? End)> HandleGoalAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
     {
         var call = calls[0];
-        if (_goal is not null) return (false, null);
-        // finish passes: it is how the model says it could not make out the words.
-        if (call.Name == "finish") return (false, null);
-        if (call.Name != AgentPrompt.SetGoalName)
+        var finishing = call.Name == "finish";
+        var goal = call.Name == AgentPrompt.SetGoalName ? call.Args["goal"]?.ToString().ReplaceLineEndings(" ").Trim() : null;
+        if (call.Name != AgentPrompt.SetGoalName && !finishing)
         {
             if (!client.Connected || client.GoAway)
             {
@@ -240,16 +253,63 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             client.SendToolResponse(calls.Select(c => (c, new JsonObject { ["error"] = "請先呼叫 set_goal 寫下使用者的目標。" })).ToList(), null, options.Delivery);
             return (true, null);
         }
-        var goal = call.Args["goal"]?.ToString().ReplaceLineEndings(" ").Trim();
-        if (string.IsNullOrEmpty(goal)) return (true, End(RunStatus.Failed, NotHeard));
+        if (string.IsNullOrEmpty(goal))
+        {
+            // An addition that was not understood changes nothing.
+            if (_goal is { } old)
+            {
+                status?.Invoke("沒有聽清楚補充的指示，照原本的目標繼續");
+                await CarryOutAsync(old, ct).ConfigureAwait(false);
+                return (true, null);
+            }
+            // finish passes: it is how the model says it could not make out the words.
+            return finishing ? (false, null) : (true, End(RunStatus.Failed, NotHeard));
+        }
+        await CarryOutAsync(goal, ct).ConfigureAwait(false);
+        return (true, null);
+    }
+
+    /// <summary>A new session, set up as for a typed goal, that does the rest of the work.</summary>
+    private async Task CarryOutAsync(string goal, CancellationToken ct)
+    {
         _goal = goal;
-        spoken!.OnGoal?.Invoke(goal);
-        client.Restart(spoken.InstructionFor(goal), AgentPrompt.Tools());
+        _hearing = null;
+        goals!.OnGoal?.Invoke(goal);
+        client.Restart(goals.InstructionFor(goal), AgentPrompt.Tools());
         await client.ConnectAsync(ct).ConfigureAwait(false);
+        (_lastPrompt, _forgot) = (0, false);
         _frame = screen.Capture();
         await PaceAsync(ct).ConfigureAwait(false);
-        client.SendTurn(Opening, _frame.Jpeg);
-        return (true, null);
+        client.SendTurn(_performed.Count == 0 ? Opening : "使用者更新了指示。" + History() + "附上目前的螢幕，請依它判斷進度並呼叫下一個工具。", _frame.Jpeg);
+    }
+
+    /// <summary>
+    /// Waits while the user is speaking up. True when they added something: the session is a new one then, and whatever the
+    /// old one asked for is dropped.
+    /// </summary>
+    private async Task<bool> SteerAsync(CancellationToken ct)
+    {
+        if (goals?.Interjection is not { Pending: true } interjection) return false;
+        speaker?.Clear();
+        status?.Invoke("暫停，等你的指示");
+        if (await interjection.TakeAsync(ct).ConfigureAwait(false) is not { } said)
+        {
+            status?.Invoke("繼續執行");
+            return false;
+        }
+        // The new instruction starts with a clean slate.
+        _progress = new();
+        (_checked, _checks, _guard) = (-1, 0, null);
+        if (said.Speech is { } pcm)
+        {
+            _hearing = pcm;
+            // A first recording that was never written down leaves nothing to add to: this one replaces it.
+            client.Restart(_goal is { } goal ? AgentPrompt.HearingUpdate(goal) : AgentPrompt.HearingUpdate("（沒有）"), AgentPrompt.VoiceTools(), voice: true);
+            await client.ConnectAsync(ct).ConfigureAwait(false);
+            client.SendSpeech(pcm);
+        }
+        else await CarryOutAsync($"{_goal}\n使用者後來補充（與前面衝突時以這句為準）：{said.Text}", ct).ConfigureAwait(false);
+        return true;
     }
 
     private async Task AskToVerifyAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
@@ -302,6 +362,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
                 return (new("使用者拒絕", false, false, $"使用者拒絕了「{action.Describe()}」，任務已停止。"), element);
             await Task.Delay(options.AfterApproval, _time, ct).ConfigureAwait(false);
         }
+
+        if (await SteerAsync(ct).ConfigureAwait(false))
+            return (new("使用者有新的指示，這個動作沒有執行。", false, false, Superseded: true), element);
 
         // The decision was made on a picture; act only while the screen still looks like it.
         var now = screen.Capture();
@@ -372,8 +435,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         (_lastPrompt, _forgot) = (0, false); // the recap below covers it
         _frame = screen.Capture();
         await PaceAsync(ct).ConfigureAwait(false);
-        // Without a goal there is nothing to recap: the speech is all there is.
-        if (spoken is not null && _goal is null) client.SendSpeech(spoken.Pcm);
+        // While a recording is being written down there is nothing to recap: the speech is all there is.
+        if (_hearing is not null) client.SendSpeech(_hearing);
         else client.SendTurn(Recap(resumed), _frame.Jpeg);
         status?.Invoke(resumed ? "已續接原本的對話" : "已用本機紀錄建立新對話");
     }

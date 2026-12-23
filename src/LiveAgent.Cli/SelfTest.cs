@@ -167,6 +167,12 @@ internal static class SelfTest
             bar = CentreOf(hud.StatusRow);
             check("回答後HUD 底下的位置恢復可操作", WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => hud.Handle), "");
             check("回答後焦點不變", screen.Capture().Foreground == before.Foreground, "");
+            ui.Invoke(hud.OpenTyping);
+            await Task.Delay(500);
+            check("任務中可打字補充指示", ui.Invoke(() => hud.SteerBox.IsKeyboardFocused) && screen.Capture().Foreground == ui.Invoke(() => hud.Handle), "");
+            ui.Invoke(() => hud.CloseTyping(cancel: true));
+            await Task.Delay(500);
+            check("打字結束後焦點還給原本的視窗", screen.Capture().Foreground == before.Foreground, "");
             ui.Invoke(overlay.Dispose);
             ui.Invoke(() => { hud.Activate(); hud.Goal.Focus(); });
             await Task.Delay(500);

@@ -32,6 +32,14 @@ public static class AgentPrompt
         {(dryRun ? "\n目前是試行模式：動作不會真的執行，畫面也不會改變。請假設每個動作都成功，規劃出完整步驟後呼叫 finish。" : "")}
         """;
 
+    /// <summary>For the session that only hears what the user added while a task was running.</summary>
+    public static string HearingUpdate(string goal) => $"""
+        使用者正在讓你操作電腦，剛才用語音補充或更改指示。原本的目標：
+        {goal}
+
+        呼叫 set_goal 寫下更新後的完整目標（繁體中文）：保留原本仍然有效的部分，衝突時以使用者剛說的為準。聽不清楚就呼叫 finish（success=false），不要猜。
+        """;
+
     /// <summary>All tools, or only the named ones.</summary>
     public static JsonArray Tools(params string[] only)
     {

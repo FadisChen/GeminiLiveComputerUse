@@ -217,12 +217,13 @@ public sealed class LiveClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// The goal is known now. The next <see cref="ConnectAsync"/> starts a new session set up as for a typed goal: a session
-    /// that was given speech does not reliably see the pictures sent with tool results.
+    /// Makes the next <see cref="ConnectAsync"/> start a new session with another goal. <paramref name="voice"/> is for a
+    /// session that will be given speech; such a session does not reliably see the pictures sent with tool results, so it
+    /// only hears the goal.
     /// </summary>
-    public void Restart(string instruction, JsonArray tools)
+    public void Restart(string instruction, JsonArray tools, bool voice = false)
     {
-        _setup = _setup with { Instruction = instruction, Tools = tools, Voice = false };
+        _setup = _setup with { Instruction = instruction, Tools = tools, Voice = voice };
         _handle = null;
         _lastFrame = null;
     }

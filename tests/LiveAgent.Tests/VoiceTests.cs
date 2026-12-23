@@ -97,8 +97,8 @@ public class VoiceTests
             DryRun = false, VerifySuccess = false, SettleFirst = TimeSpan.Zero, AfterApproval = TimeSpan.Zero,
             SettlePoll = TimeSpan.FromMilliseconds(1), SettleMax = TimeSpan.FromMilliseconds(20), ReplyTimeout = TimeSpan.FromMilliseconds(300),
         };
-        var spoken = new SpokenGoal(new byte[5000], goal => "目標是：" + goal, _goals.Add);
-        var loop = new AgentLoop(client, _desktop, _desktop, _desktop, new TokenMeter(60000), options, spoken: spoken);
+        var goals = new GoalSource(goal => "目標是：" + goal, Speech: new byte[5000], OnGoal: _goals.Add);
+        var loop = new AgentLoop(client, _desktop, _desktop, _desktop, new TokenMeter(60000), options, goals: goals);
         return (await loop.RunAsync(default).WaitAsync(TimeSpan.FromSeconds(20)), server);
     }
 

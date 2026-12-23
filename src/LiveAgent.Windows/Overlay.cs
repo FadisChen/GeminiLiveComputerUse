@@ -49,6 +49,13 @@ public static class Overlay
         SetWindowLongPtr(window, GWL_EXSTYLE, (nint)((long)GetWindowLongPtr(window, GWL_EXSTYLE) & ~(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)));
     }
 
+    /// <summary>For typing into a window in task mode; turned off again right after.</summary>
+    public static void AllowFocus(nint window, bool allow)
+    {
+        var style = (long)GetWindowLongPtr(window, GWL_EXSTYLE);
+        SetWindowLongPtr(window, GWL_EXSTYLE, (nint)(allow ? style & ~WS_EX_NOACTIVATE : style | WS_EX_NOACTIVATE));
+    }
+
     /// <summary>Restores a minimized window and leaves the focus where it is.</summary>
     public static void ShowWithoutFocus(nint window) => ShowWindow(window, SW_SHOWNOACTIVATE);
 

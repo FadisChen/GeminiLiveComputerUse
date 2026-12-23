@@ -27,6 +27,9 @@ public partial class HudWindow : Window
     private Microphone? _microphone;
     private readonly System.Windows.Threading.DispatcherTimer _listening = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private long _heardSince;
+    /// <summary>Set while a task can be added to: the frame and the line are on the screen.</summary>
+    private Interjection? _interjection;
+    private nint _typingFrom;
 
     public HudWindow()
     {
@@ -75,6 +78,7 @@ public partial class HudWindow : Window
 
     private void OnTalk(TalkEvent happened)
     {
+        if (_running is not null) { OnTalkDuringTask(happened); return; }
         switch (happened)
         {
             case TalkEvent.Start: StartListening(); break;
@@ -84,6 +88,73 @@ public partial class HudWindow : Window
                 break;
             case TalkEvent.Send: StopListening(send: true); break;
         }
+    }
+
+    private bool Typing => SteerPanel.Visibility == Visibility.Visible;
+
+    /// <summary>Speaking up during a task. The task holds still from the moment the key goes down.</summary>
+    private void OnTalkDuringTask(TalkEvent happened)
+    {
+        if (_interjection is not { } interjection) return;
+        switch (happened)
+        {
+            case TalkEvent.Start when !Typing:
+                interjection.Begin();
+                if (!Consent.MicrophoneGiven) { SetStatus("還沒同意麥克風告知：任務中請短按改用打字"); break; }
+                Listen();
+                break;
+            case TalkEvent.Tap when Typing:
+                CloseTyping(cancel: true);
+                break;
+            case TalkEvent.Tap:
+                StopListening(send: false);
+                OpenTyping();
+                break;
+            case TalkEvent.Send when !Typing:
+                if (_microphone is null) interjection.Cancel();
+                else StopListening(send: true);
+                break;
+        }
+    }
+
+    internal void OpenTyping()
+    {
+        _typingFrom = WindowsSetup.Foreground();
+        Show(SteerPanel, true);
+        SteerBox.Clear();
+        UpdateLayout();
+        Overlay.AllowFocus(Handle, true);
+        WindowsSetup.BringToFront(Handle);
+        Activate();
+        SteerBox.Focus();
+    }
+
+    /// <summary>The window the user was in gets the focus back before the task goes on.</summary>
+    internal void CloseTyping(bool cancel)
+    {
+        if (!Typing) return;
+        Show(SteerPanel, false);
+        Overlay.AllowFocus(Handle, false);
+        if (_typingFrom != 0) WindowsSetup.BringToFront(_typingFrom);
+        if (cancel) _interjection?.Cancel();
+    }
+
+    private void OnSteerKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        var text = SteerBox.Text.Trim();
+        CloseTyping(cancel: text.Length == 0);
+        if (text.Length > 0) _interjection?.Send(new Said(text, null));
+    }
+
+    private void StopSteering()
+    {
+        StopListening(send: false);
+        CloseTyping(cancel: true);
+        _interjection?.Cancel();
+        _interjection = null;
+        if (_talk is not null) _talk.Enabled = false;
     }
 
     private void TypeInstead()
@@ -118,19 +189,34 @@ public partial class HudWindow : Window
                 return;
             }
             WindowState = WindowState.Normal;
-            _heardSince = Environment.TickCount64;
-            _microphone = new Microphone(level => Level.Width = Math.Min(1, level * 2) * Math.Max(0, ((FrameworkElement)Level.Parent).ActualWidth - 2));
-            Show(ListenPanel, true);
-            ShowListening();
-            _listening.Start();
+            Listen();
         }
         catch (CommandException x) { _ = NoticeAsync("無法收音", x.Message); }
+    }
+
+    private void Listen()
+    {
+        try
+        {
+            _heardSince = Environment.TickCount64;
+            _microphone = new Microphone(level => Level.Width = Math.Min(1, level * 2) * Math.Max(0, ((FrameworkElement)Level.Parent).ActualWidth - 2));
+        }
+        catch (CommandException x) when (_interjection is not null)
+        {
+            SetStatus(x.Message);
+            _interjection.Cancel();
+            return;
+        }
+        if (_interjection is null) Show(ListenPanel, true);
+        ShowListening();
+        _listening.Start();
     }
 
     private void ShowListening()
     {
         var length = TimeSpan.FromMilliseconds(Environment.TickCount64 - _heardSince);
         ListenText.Text = $"● 收音中 {length.TotalSeconds:0.0} 秒，放開送出";
+        if (_interjection is not null) SetStatus(ListenText.Text);
         if (length >= Microphone.Longest) StopListening(send: true);
     }
 
@@ -143,7 +229,12 @@ public partial class HudWindow : Window
         byte[] heard;
         using (microphone) heard = microphone.Stop();
         if (!send) return;
-        if (!SpokenInput.Audible(heard)) _ = NoticeAsync("沒有聽到聲音", "請靠近麥克風，按住後再說一次。");
+        if (_interjection is { } interjection)
+        {
+            if (SpokenInput.Audible(heard)) interjection.Send(new Said(null, heard));
+            else { interjection.Cancel(); SetStatus("沒有聽到聲音"); }
+        }
+        else if (!SpokenInput.Audible(heard)) _ = NoticeAsync("沒有聽到聲音", "請靠近麥克風，按住後再說一次。");
         else Start(heard);
     }
 
@@ -167,6 +258,7 @@ public partial class HudWindow : Window
 
     internal void LeaveTaskMode()
     {
+        StopSteering();
         Overlay.LeaveTaskMode(Handle);
         Show(Question, false);
         Show(StatusRow, false);
@@ -177,13 +269,20 @@ public partial class HudWindow : Window
 
     internal void Ask(string title, string text, string detail)
     {
+        // One question at a time: while it is open the talk key does nothing.
+        CloseTyping(cancel: true);
+        if (_talk is not null) _talk.Enabled = false;
         QuestionTitle.Text = title;
         ActionText.Text = text;
         ReasonText.Text = detail;
         Asking(true);
     }
 
-    internal void Answered() => Asking(false);
+    internal void Answered()
+    {
+        Asking(false);
+        if (_talk is not null) _talk.Enabled = _interjection is not null;
+    }
 
     private void Asking(bool asking)
     {
@@ -336,6 +435,9 @@ public partial class HudWindow : Window
             WindowState = WindowState.Minimized;
             await Task.Delay(500);
             overlay.Show();
+            var interjection = overlay.Visible ? new Interjection() : null;
+            _interjection = interjection;
+            if (_talk is not null) _talk.Enabled = interjection is not null;
             var request = new TaskRequest(goal, Execute.IsChecked == true, maxSteps, speech);
             // Off this thread: looking at the screen and at accessibility blocks.
             var final = await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
@@ -343,7 +445,7 @@ public partial class HudWindow : Window
                 // Shown before it is spoken; the frame is for the work, which is over.
                 o => Dispatcher.BeginInvoke(() => { overlay.Dispose(); ShowResult(o, !request.Execute); }), stop.Token,
                 g => Dispatcher.BeginInvoke(() => { Goal.Text = g; ShowGoal(g); }),
-                why => Dispatcher.BeginInvoke(() => ResultText.Text += "\n\n原因分析：" + why)));
+                why => Dispatcher.BeginInvoke(() => ResultText.Text += "\n\n原因分析：" + why), interjection));
             ResultNumbers.Text = final.Numbers;
         }
         finally

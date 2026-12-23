@@ -19,7 +19,7 @@ public static class TaskRunner
     /// <summary><paramref name="onResult"/> runs as soon as the result is settled; this returns after it has also been spoken.</summary>
     public static async Task<TaskOutcome> RunAsync(TaskRequest request, string key, Settings settings, IApprovalGate approvals,
         Action<string> status, Action<StepRecord> onStep, Action<TaskOutcome> onResult, CancellationToken ct, Action<string>? onGoal = null,
-        Action<string>? onExplain = null)
+        Action<string>? onExplain = null, Interjection? interjection = null)
     {
         using var log = new JsonLog("runs", "run");
         using var executor = new DesktopExecutor();
@@ -36,8 +36,9 @@ public static class TaskRunner
         }
         var goal = request.Goal;
         string Instruction(string? goal) => AgentPrompt.Instruction(goal, !request.Execute, speak: settings.Voice == VoiceMode.All);
-        var spoken = request.Speech is { } pcm ? new SpokenGoal(pcm, Instruction, heard => { goal = heard; onGoal?.Invoke(heard); }) : null;
-        var setup = spoken is null
+        var goals = new GoalSource(Instruction, request.Speech is null ? request.Goal : null, request.Speech,
+            heard => { goal = heard; onGoal?.Invoke(heard); }, interjection);
+        var setup = request.Speech is null
             ? settings.Setup(Instruction(request.Goal), AgentPrompt.Tools())
             : settings.Setup(Instruction(null), AgentPrompt.VoiceTools()) with { Voice = true };
         await using var client = new LiveClient(() => new WebSocketLiveTransport(), key, setup, log: Connection);
@@ -47,7 +48,7 @@ public static class TaskRunner
             {
                 onStep(s);
                 log.Write(journal.Step(s));
-            }, speaker: settings.Voice == VoiceMode.All ? speaker : null, spoken: spoken);
+            }, speaker: settings.Voice == VoiceMode.All ? speaker : null, goals: goals);
         RunResult result;
         try { result = await loop.RunAsync(ct).ConfigureAwait(false); }
         catch (Exception e) when (e is not CommandException && !ct.IsCancellationRequested)
