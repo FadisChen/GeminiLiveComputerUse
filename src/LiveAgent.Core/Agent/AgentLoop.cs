@@ -356,7 +356,11 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
 
     private async Task<(Outcome, string?)> StepAsync(ToolCall call, AgentAction action, CancellationToken ct)
     {
-        if (action is ListElementsAction) return (new(executor.ListElements(_frame, 1500), true, false), null);
+        if (action is ListElementsAction)
+        {
+            _frame = screen.Capture();
+            return (new(executor.ListElements(_frame, 1500), true, false), null);
+        }
         if (_guard is { } done)
         {
             _guard = null;
@@ -365,6 +369,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         }
 
         Target? target = null;
+        if (action is ClickElementAction clickElement) target = executor.ResolveElement(clickElement, _frame);
         if (action.At is { } at)
         {
             var (x, y) = _frame.ToScreen(at.X, at.Y);
@@ -410,6 +415,11 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         ct.ThrowIfCancellationRequested();
         status?.Invoke("正在：" + action.Describe());
         var result = await executor.ExecuteAsync(action, target, ct).ConfigureAwait(false);
+        if (result.Uncertain)
+        {
+            _frame = screen.Capture();
+            return (new(result.Message, false, false, Stop: result.Message), element);
+        }
         return (new(result.Message, result.Ok, result.Ok), element);
     }
 
@@ -425,6 +435,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     {
         // The model never hits the same pixel twice.
         (ClickAction a, ClickAction b) => a.Right == b.Right && a.Double == b.Double && Near(a.Target, b.Target),
+        (ClickElementAction a, ClickElementAction b) => a.Label == b.Label,
+        (ClickElementAction a, ClickAction b) => a.Label == b.Target.Label,
+        (ClickAction a, ClickElementAction b) => a.Target.Label == b.Label,
         (TypeTextAction a, TypeTextAction b) => a.Text == b.Text,
         _ => done == next,
     };

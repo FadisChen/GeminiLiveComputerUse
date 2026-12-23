@@ -13,6 +13,8 @@ public class ActionTests
     [InlineData("click", """{"x":1000,"y":0,"target":"a"}""")]
     [InlineData("click", """{"x":1.5,"y":0,"target":"a"}""")]
     [InlineData("click", """{"x":1,"y":2}""")]
+    [InlineData("click_element", """{"id":0,"target":"儲存"}""")]
+    [InlineData("click_element", """{"id":1}""")]
     [InlineData("type_text", """{"text":""}""")]
     [InlineData("type_text", """{"text":"a","x":3}""")]
     [InlineData("open_url", """{"url":"file:///c:/x"}""")]
@@ -25,6 +27,14 @@ public class ActionTests
     [Fact]
     public void Accepts_loose_numbers() =>
         Assert.Equal(new ClickAction(new Point(3, 4, "a")), Parse("click", """{"x":"3","y":4.0,"target":"a"}""").Action);
+
+    [Fact]
+    public void Element_id_cannot_skip_critical_confirmation()
+    {
+        var action = Assert.IsType<ClickElementAction>(Parse("click_element", """{"id":3,"target":"付款"}""").Action);
+        var safety = SafetyPolicy.Evaluate(action, new Target(1, 1, Element("付款")), null);
+        Assert.Equal(Verdict.Confirm, safety.In(ConfirmMode.Important).Verdict);
+    }
 
     [Fact]
     public void Typed_text_stays_out_of_the_log() =>

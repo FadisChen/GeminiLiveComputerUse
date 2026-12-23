@@ -64,6 +64,7 @@ internal sealed class FakeDesktop : IScreen, IExecutor, IApprovalGate
     public bool Answer { get; set; } = true;
     public Action? OnAsk { get; set; }
     public Action<AgentAction>? OnExecute { get; set; }
+    public ActionResult ExecutionResult { get; set; } = ActionResult.Done("好");
 
     public Frame Capture() => Make(++_id, Shade, Foreground);
 
@@ -72,12 +73,12 @@ internal sealed class FakeDesktop : IScreen, IExecutor, IApprovalGate
 
     public Target Resolve(int x, int y) => new(x, y, Element);
     public ElementInfo? Focused() => Focus;
-    public string ListElements(Frame frame, int maxChars) => "清單";
+    public string ListElements(Frame frame, int maxChars, string? query = null) => "清單";
     public Task<ActionResult> ExecuteAsync(AgentAction action, Target? target, CancellationToken ct)
     {
         Executed.Add(action);
         OnExecute?.Invoke(action);
-        return Task.FromResult(ActionResult.Done("好"));
+        return Task.FromResult(ExecutionResult);
     }
 
     public Queue<bool> Continue { get; } = new();

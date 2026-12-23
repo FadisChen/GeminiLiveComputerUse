@@ -72,6 +72,7 @@ Core 不參考任何 Windows API。
 | 工具 | 參數 | 說明 |
 |---|---|---|
 | `click` | `x, y, target, button?, double_click?` | 座標 0–999；`target` 是模型描述的目標名稱 |
+| `click_element` | `id, target` | 單擊最新清單的具名元素，名稱須與清單相同 |
 | `type_text` | `text, x?, y?, target?, append?, press_enter?` | 最多 500 字 |
 | `scroll` | `direction, amount?, x?, y?` | |
 | `press_keys` | `keys` | 如 `ctrl+s` |
@@ -82,6 +83,8 @@ Core 不參考任何 Windows API。
 | `finish` | `success, summary, evidence` | `evidence` 是從畫面照抄的文字，只用來要求模型看畫面，程式不比對 |
 
 回應只含精簡結果，不附完整 UIA 清單：Live 的歷史存在伺服器，送出後無法刪除。
+
+一般左鍵先列舉目前影格的元素，按名稱及所屬區域選 ID。重新列舉或更新影格後，舊 ID 失效。執行前會再查前景視窗、元素狀態、名稱、區域、外框及中心命中物件。可用時呼叫 UIA Invoke、Toggle 或 SelectionItem，其他控制項才點擊核對過的中心。若呼叫結果不明，重新擷取畫面並停止任務，避免重複操作。自繪介面、右鍵及雙擊仍可使用座標。
 
 ## 安全
 

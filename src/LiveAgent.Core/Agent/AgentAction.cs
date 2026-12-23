@@ -23,6 +23,11 @@ public sealed record ClickAction(Point Target, bool Right = false, bool Double =
     public override string Describe() => $"{(Double ? "連按兩下" : Right ? "按右鍵" : "點擊")}「{Target.Label}」";
 }
 
+public sealed record ClickElementAction(int Id, string Label) : AgentAction
+{
+    public override string Describe() => $"點擊元素 #{Id}「{Label}」";
+}
+
 public sealed record TypeTextAction(Point? Target, string Text, bool Append, bool PressEnter) : AgentAction
 {
     public override Point? At => Target;
@@ -83,6 +88,8 @@ public static class ActionParser
 
     public static ParsedAction Parse(string name, JsonObject args) => name switch
     {
+        "click_element" => Int(args, "id") is { } id and > 0 && Str(args, "target")?.Trim() is { Length: > 0 and <= 80 } label
+            ? new ClickElementAction(id, label) : ParsedAction.Fail("請從最新清單照抄 id 與 target 名稱。"),
         "click" => At(args, required: true) is var (p, error) && error is not null
             ? ParsedAction.Fail(error) : new ClickAction(p!, Str(args, "button") == "right", Bool(args, "double_click")),
         "type_text" => ParseType(args),

@@ -68,6 +68,7 @@ public static class SafetyPolicy
         {
             WaitAction or ScrollAction or ListElementsAction or FinishAction => Allow,
             ClickAction c => Click(c.Target, target),
+            ClickElementAction c => Click(new Point(0, 0, c.Label), target),
             TypeTextAction t => Type(t, target, focused),
             PressKeysAction k => Keys(k.Keys, focused),
             OpenAppAction => Allow,

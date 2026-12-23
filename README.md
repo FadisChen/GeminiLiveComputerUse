@@ -14,6 +14,7 @@ $la = "src\LiveAgent.Cli\bin\Debug\net10.0-windows10.0.22000.0\LiveAgent.Cli.exe
 & $la selftest            # 2. 本機檢查，不連線
 & $la probe connect       # 3. 確認 Key 與連線可用，約 10 秒
 & $la probe grounding     #    座標準確度
+& $la probe accuracy      #    以真實按鈕事件比較座標與元素 ID
 & $la probe freshness     # 4. 動作後是否讀到新畫面
 & $la probe tokens        # 5. 額度計算方式，最多 4 分鐘
 & $la probe endurance     # 6. 連續 15 分鐘，含斷線

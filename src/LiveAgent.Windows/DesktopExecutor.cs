@@ -129,10 +129,24 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
         return task.Wait(LookupTimeout) ? task.Result : null;
     }
 
-    public string ListElements(Frame frame, int maxChars) => Lookup(() =>
+    private sealed record ListedElement(AutomationElement Control, ElementInfo Info, string Container);
+    private sealed record Listing(Frame Frame, Dictionary<int, ListedElement> Items, string Text);
+    private Listing? _listing;
+    private int _nextId;
+
+    public string ListElements(Frame frame, int maxChars, string? query = null)
+    {
+        _listing = null;
+        _listing = Lookup(() => ReadListing(frame, maxChars, query));
+        return _listing?.Text ?? "無法讀取前景視窗的元素，請依影像判斷。";
+    }
+
+    private Listing? ReadListing(Frame frame, int maxChars, string? query)
     {
         var window = Native.GetForegroundWindow();
-        if (window == 0 || Refusal(window) is not null) return null;
+        if (window == 0 || window != frame.Foreground || Refusal(window) is not null) return null;
+        var items = new Dictionary<int, ListedElement>();
+        var started = Stopwatch.GetTimestamp();
         var text = new StringBuilder($"前景視窗：{Native.Title(window)}\n");
         var omitted = 0;
         var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.Full };
@@ -144,17 +158,60 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
         using (cache.Activate()) all = _automation.FromHandle(window).FindAllDescendants();
         foreach (var el in all)
         {
+            if (Stopwatch.GetElapsedTime(started) >= LookupTimeout) return null;
             if (el.Properties.IsOffscreen.ValueOrDefault || Info(el) is not { Interactive: true, Width: > 1, Height: > 1 } e) continue;
             int cx = e.Left + e.Width / 2, cy = e.Top + e.Height / 2;
             if (cx < frame.Left || cy < frame.Top || cx >= frame.Left + frame.Width || cy >= frame.Top + frame.Height) continue;
             var (x, y) = frame.ToNormalized(cx, cy);
-            var line = $"{e.Role}「{(e.Name.Length > 40 ? e.Name[..40] : e.Name)}」({x},{y})\n";
+            var id = Interlocked.Increment(ref _nextId);
+            var container = Container(el);
+            var prefix = e.Name.Length == 0 ? "" : $"#{id} ";
+            var line = $"{prefix}target=「{e.Name}」 {e.Role} ({x},{y}) {container}\n";
             if (text.Length + line.Length > maxChars - 20) omitted++;
-            else text.Append(line);
+            else
+            {
+                text.Append(line);
+                if (prefix.Length > 0) items.Add(id, new ListedElement(el, e, container));
+            }
         }
         if (omitted > 0) text.Append($"（省略 {omitted} 個）");
-        return text.ToString();
-    }) ?? "無法讀取前景視窗的元素，請依影像判斷。";
+        return new Listing(frame, items, text.ToString());
+    }
+
+    private string Container(AutomationElement element)
+    {
+        var walker = _automation.TreeWalkerFactory.GetControlViewWalker();
+        var parent = walker.GetParent(element);
+        for (int i = 0; parent is not null && i < MaxParents; i++, parent = walker.GetParent(parent))
+        {
+            if (parent.ControlType == ControlType.Window) break;
+            if (parent.ControlType is ControlType.Group or ControlType.Pane or ControlType.ToolBar or ControlType.TabItem or ControlType.Menu
+                && parent.Name is { Length: > 0 } name) return name.ReplaceLineEndings(" ");
+        }
+        return "";
+    }
+
+    public Target ResolveElement(ClickElementAction click, Frame frame) =>
+        ReferenceEquals(_listing?.Frame, frame) && Lookup(() => CurrentTarget(click)) is { } target
+            ? target : new(0, 0, null, Refusal: "元素清單已過期或名稱不符，請重新 list_elements");
+
+    private Target? CurrentTarget(ClickElementAction click)
+    {
+        if (_listing is not { } list || !list.Items.TryGetValue(click.Id, out var item) ||
+            Native.GetForegroundWindow() != list.Frame.Foreground || Refusal(list.Frame.Foreground) is not null) return null;
+        var el = item.Control;
+        if (!el.IsEnabled || el.IsOffscreen || Info(el) is not { } info || info != item.Info ||
+            (info.Name != click.Label && $"{info.Role}「{info.Name}」" != click.Label) ||
+            Container(el) != item.Container) return null;
+        var x = info.Left + info.Width / 2;
+        var y = info.Top + info.Height / 2;
+        if (Native.GetAncestor(Native.WindowFromPoint(new DrawingPoint(x, y)), Native.GA_ROOT) != list.Frame.Foreground) return null;
+        var hit = _automation.FromPoint(new DrawingPoint(x, y));
+        var walker = _automation.TreeWalkerFactory.GetControlViewWalker();
+        for (int i = 0; hit is not null && i < MaxParents; i++, hit = walker.GetParent(hit))
+            if (_automation.Compare(el, hit)) return new Target(x, y, info);
+        return null;
+    }
 
     // ---- acting --------------------------------------------------------------------------------
 
@@ -162,6 +219,8 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
     {
         try
         {
+            if (action is ClickElementAction click)
+                return await ClickElementAsync(click, target, ct).ConfigureAwait(false);
             if (action is WaitAction w)
             {
                 await Task.Delay(TimeSpan.FromSeconds(w.Seconds), ct).ConfigureAwait(false);
@@ -170,6 +229,34 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
             return await Task.Run(() => Act(action, target, ct), ct).ConfigureAwait(false);
         }
         catch (Exception e) when (IsUiaFailure(e) || e is System.ComponentModel.Win32Exception) { return ActionResult.Failed("操作失敗：" + e.Message); }
+    }
+
+    private async Task<ActionResult> ClickElementAsync(ClickElementAction click, Target? approved, CancellationToken ct)
+    {
+        if (approved?.Element is null || _listing is not { } list || !list.Items.TryGetValue(click.Id, out var item))
+            return ActionResult.Failed("請重新 list_elements");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(LookupTimeout);
+        var token = deadline.Token;
+        var dispatch = Task.Run(() =>
+        {
+            var patterns = item.Control.Patterns;
+            Action perform;
+            if (patterns.Invoke.IsSupported) perform = () => patterns.Invoke.Pattern.Invoke();
+            else if (patterns.Toggle.IsSupported) perform = () => patterns.Toggle.Pattern.Toggle();
+            else if (patterns.SelectionItem.IsSupported) perform = () => patterns.SelectionItem.Pattern.Select();
+            else perform = () => Mouse.Click(new DrawingPoint(approved.X, approved.Y));
+            if (CurrentTarget(click) != approved) return ActionResult.Failed("元素已改變，請重新 list_elements");
+            token.ThrowIfCancellationRequested();
+            perform();
+            return ActionResult.Done($"已點擊「{item.Info.Name}」");
+        }, token);
+        try { return await dispatch.WaitAsync(token).ConfigureAwait(false); }
+        catch (Exception e) when (!ct.IsCancellationRequested && (e is OperationCanceledException || IsUiaFailure(e)))
+        {
+            return new(false, "元素操作結果待確認，請核對畫面；任務已停止以避免重複操作。") { Uncertain = true };
+        }
+        finally { _listing = null; }
     }
 
     private ActionResult Act(AgentAction action, Target? target, CancellationToken ct) => action switch

@@ -14,6 +14,7 @@
 | 探針 | 作法 | 通過條件 |
 |---|---|---|
 | `connect` | 一次帶影像的回合與一次工具回應 | 兩次都收到工具呼叫 |
+| `accuracy` | 六個目標各跑座標與混合模式，交錯先後次序；記錄按鈕事件、攔下次數與耗時 | 混合模式每個目標都只觸發一次正確事件 |
 | `grounding` | 40 個目標，正確位置由 UIA 外框產生；比較 medium／high、全螢幕／前景視窗裁切 | 最佳設定原始命中 ≥ 80%，UIA 吸附後 ≥ 95% |
 | `freshness` | 動作後畫面換隨機數字；三種送法各 20 次：影格→`toolResponse`、`toolResponse.parts` 帶圖、`toolResponse` 後以 `clientContent` 帶圖 | 至少一種 20/20 讀到新數字 |
 | `tokens` | 逐回合記錄 `usageMetadata`（分 modality），對照額度錯誤出現時間 | 得出每張影格 tokens 與 TPM 計算方式；可持續 ≥ 4 步／分鐘 |

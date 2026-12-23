@@ -42,6 +42,16 @@ public class LoopTests
     }
 
     [Fact]
+    public async Task Uncertain_dispatch_stops_before_a_second_click()
+    {
+        _desktop.ExecutionResult = new(false, "結果待確認") { Uncertain = true };
+        var (result, _) = await Run((c, _, _) => c.Say(Click("a")));
+        Assert.Equal(RunStatus.Cancelled, result.Status);
+        Assert.Equal("結果待確認", result.Summary);
+        Assert.Single(_desktop.Executed);
+    }
+
+    [Fact]
     public async Task Dry_run_never_acts_or_asks()
     {
         _desktop.Element = null;

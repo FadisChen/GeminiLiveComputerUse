@@ -51,6 +51,18 @@ internal static class SelfTest
         await executor.ExecuteAsync(new TypeTextAction(new Core.Agent.Point(0, 0, "密碼"), "x", false, false), into, default);
         Check("執行器也不在密碼欄位輸入", form.Invoke(() => form.PasswordBox.Text).Length == 0);
         Check("元素清單", executor.ListElements(frame, 1500) is { Length: <= 1500 } list && list.Contains("儲存"));
+        var listing = executor.ListElements(frame, 1500);
+        var match = System.Text.RegularExpressions.Regex.Match(listing, @"#(\d+) target=「儲存」");
+        Check("清單提供儲存按鈕 ID", match.Success);
+        if (match.Success)
+        {
+            var click = new ClickElementAction(int.Parse(match.Groups[1].Value), "儲存");
+            Check("ID 命中指定按鈕", executor.ResolveElement(click, frame).Element?.Name == "儲存");
+            Check("拒絕 ID 與名稱不符", executor.ResolveElement(click with { Label = "列印" }, frame).Refusal is not null);
+            Check("新影格不接受舊 ID", executor.ResolveElement(click, screen.Capture()).Refusal is not null);
+            executor.ListElements(frame, 1500);
+            Check("重新列舉後舊 ID 失效", executor.ResolveElement(click, frame).Refusal is not null);
+        }
 
         // A whole task: save, fill in the name, replace it, finish. The connection drops in the middle.
         var save = Point(form.Targets.First(t => t.Description.Contains("儲存")).Control);

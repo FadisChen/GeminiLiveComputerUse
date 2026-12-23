@@ -9,9 +9,9 @@ using LiveAgent.Windows;
 namespace LiveAgent.Cli;
 
 /// <summary>The go/no-go measurements of docs/features.md. Only windows made for the test (and Calculator) are on the screen.</summary>
-internal sealed class Probes(string key, Settings settings)
+internal sealed partial class Probes(string key, Settings settings)
 {
-    public static readonly string[] Names = ["connect", "grounding", "freshness", "tokens", "endurance", "voice"];
+    public static readonly string[] Names = ["connect", "grounding", "freshness", "tokens", "endurance", "voice", "accuracy"];
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(45);
     private readonly TokenMeter _meter = new(settings.TokensPerMinute);
     private readonly List<string> _results = [];
@@ -32,6 +32,7 @@ internal sealed class Probes(string key, Settings settings)
             "freshness" => await FreshnessAsync(log, ct),
             "tokens" => await TokensAsync(log, ct),
             "voice" => await VoiceAsync(ct),
+            "accuracy" => await AccuracyAsync(ct),
             _ => await EnduranceAsync(log, ct),
         };
         Result($"{name}：{(passed ? "通過" : "未通過")}");
@@ -352,7 +353,7 @@ internal sealed class Probes(string key, Settings settings)
     {
         public Target Resolve(int x, int y) => fence.Contains(x, y) ? inner.Resolve(x, y) : new Target(x, y, null, Refusal: "超出測試視窗");
         public ElementInfo? Focused() => inner.Focused();
-        public string ListElements(Frame frame, int maxChars) => inner.ListElements(frame, maxChars);
+        public string ListElements(Frame frame, int maxChars, string? query = null) => inner.ListElements(frame, maxChars, query);
         public Task<ActionResult> ExecuteAsync(AgentAction action, Target? target, CancellationToken ct) => action is ClickAction or WaitAction
             ? inner.ExecuteAsync(action, target, ct) : Task.FromResult(ActionResult.Failed("實測中不允許這個動作"));
     }
