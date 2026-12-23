@@ -104,10 +104,14 @@ internal static class SelfTest
         await Task.Delay(500);
         var before = screen.Capture();
         TaskOverlay overlay = null!;
+        HudWindow hud = null!;
         using var ready = new ManualResetEventSlim();
         var thread = new Thread(() =>
         {
-            overlay = new TaskOverlay();
+            hud = new HudWindow();
+            hud.Show(); // takes the focus, as when the user has just typed a goal
+            hud.WindowState = System.Windows.WindowState.Minimized;
+            overlay = new TaskOverlay(hud);
             overlay.Show();
             ready.Set();
             Dispatcher.Run();
@@ -115,10 +119,12 @@ internal static class SelfTest
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         ready.Wait();
+        await Task.Delay(500);
+        check("開始後原本的前景視窗取回焦點", screen.Capture().Foreground == before.Foreground, "");
         var ui = Dispatcher.FromThread(thread)!;
         try
         {
-            check("小條與光框可從影像排除", overlay.Visible, "");
+            check("HUD 與光框可從影像排除", overlay.Visible, "");
             if (!overlay.Visible) return;
             await Task.Delay(500);
             (int X, int Y) CentreOf(System.Windows.FrameworkElement e) => ui.Invoke(() =>
@@ -126,11 +132,11 @@ internal static class SelfTest
                 var p = e.PointToScreen(new System.Windows.Point(e.ActualWidth / 2, e.ActualHeight / 2));
                 return ((int)p.X, (int)p.Y);
             });
-            var bar = CentreOf(overlay.Bar.StatusRow);
+            var bar = CentreOf(hud.StatusRow);
             var after = screen.Capture();
-            check("小條與光框不在影像中", FrameDiff.Whole(before, after) < 0.002 && FrameDiff.Around(before, after, bar.X, bar.Y) < 0.02, "");
-            check("小條與光框不搶焦點", before.Foreground == after.Foreground, "");
-            check("小條底下的位置可操作", executor.Resolve(bar.X, bar.Y).Element?.Name != "LiveAgent 狀態" && WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => overlay.Bar.Handle), "");
+            check("HUD 與光框不在影像中", FrameDiff.Whole(before, after) < 0.002 && FrameDiff.Around(before, after, bar.X, bar.Y) < 0.02, "");
+            check("HUD 與光框不搶焦點", before.Foreground == after.Foreground, "");
+            check("HUD 底下的位置可操作", executor.Resolve(bar.X, bar.Y).Element?.Name != "LiveAgent" && WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => hud.Handle), "");
             var wrong = form.Targets.Where(t =>
             {
                 var b = form.Bounds_(t.Control);
@@ -145,18 +151,23 @@ internal static class SelfTest
             check("模擬的 F8 不能同意", !question.IsCompleted, "");
             var asking = screen.Capture();
             check("確認問題不在影像中", FrameDiff.Whole(before, asking) < 0.002, "");
-            var no = CentreOf(overlay.Bar.NoButton);
+            var no = CentreOf(hud.NoButton);
             check("確認按鈕在畫面內", System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea.Contains(no.X, no.Y), "");
             await executor.ExecuteAsync(new ClickAction(new Core.Agent.Point(0, 0, "拒絕"), false, false), new Target(no.X, no.Y, null), default);
             var answered = await Task.WhenAny(question, Task.Delay(3000)) == question;
             check("用滑鼠按「拒絕」", answered && !await question, "");
-            bar = CentreOf(overlay.Bar.StatusRow);
-            check("回答後小條底下的位置恢復可操作", WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => overlay.Bar.Handle), "");
+            bar = CentreOf(hud.StatusRow);
+            check("回答後HUD 底下的位置恢復可操作", WindowsSetup.WindowAt(bar.X, bar.Y) != ui.Invoke(() => hud.Handle), "");
             check("回答後焦點不變", screen.Capture().Foreground == before.Foreground, "");
+            ui.Invoke(overlay.Dispose);
+            ui.Invoke(() => { hud.Activate(); hud.Goal.Focus(); });
+            await Task.Delay(500);
+            check("結束後 HUD 可取得焦點", ui.Invoke(() => hud.IsActive && hud.Goal.IsKeyboardFocused), "");
         }
         finally
         {
             ui.Invoke(overlay.Dispose);
+            ui.Invoke(hud.Close);
             ui.InvokeShutdown();
             thread.Join(2000);
         }

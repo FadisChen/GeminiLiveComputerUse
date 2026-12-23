@@ -1,6 +1,6 @@
 # LiveAgent 架構
 
-用 `gemini-4-live` 看螢幕影格決定下一步，操作 Windows 11 電腦。文件中的數值若標「初始值」，以 [decisions.md](decisions.md) 的實測結果為準。
+用 `gemini-4-live` 看螢幕影格決定下一步，操作 Windows 11 電腦。文件中的數值若標「初始值」，以 [decisions.md](decisions.md) 的實測結果為準。標「（規劃中）」的章節尚未寫成程式。
 
 ## 建置基準
 
@@ -15,8 +15,8 @@
 |---|---|---|---|
 | `src/LiveAgent.Core` | net10.0 | 協定、session、任務迴圈、動作、安全規則、token 計量 | 無 |
 | `src/LiveAgent.Windows` | net10.0-windows10.0.22000.0 | 螢幕擷取、UIA、輸入注入、鍵盤 hook、設定與紀錄、任務組裝（`TaskRunner`） | Core、FlaUI.UIA3 |
-| `src/LiveAgent.Cli` | 同上 | `run`、`probe`、`selftest` 指令 | Core、Windows、App（只供 `selftest` 檢查小條與光框） |
-| `src/LiveAgent.App` | 同上 | WPF 主視窗、浮動小條、光框 | Core、Windows |
+| `src/LiveAgent.Cli` | 同上 | `run`、`probe`、`selftest` 指令 | Core、Windows、App（只供 `selftest` 檢查 HUD 與光框） |
+| `src/LiveAgent.App` | 同上 | WPF HUD、光框 | Core、Windows |
 | `tests/LiveAgent.Tests` | net10.0 | 單元測試，用假 transport 與假 executor | Core |
 
 Core 不參考任何 Windows API。
@@ -29,7 +29,7 @@ Core 不參考任何 Windows API。
 | `IScreen` | 擷取主螢幕或前景視窗：JPEG、frame 編號、縮放比例、灰階比對資料 | `DesktopScreen` |
 | `IExecutor` | 依座標查元素（hit-test）、列出元素、執行動作 | `DesktopExecutor` |
 | `ISpeaker` | 播放模型語音、以 Windows 語音朗讀 | `WindowsSpeaker`（NAudio.WinMM） |
-| `IApprovalGate` | 詢問使用者是否同意動作、是否繼續執行 | `DialogApproval`（Console）、`TaskOverlay`（WPF）；都是 5 分鐘未回答視為拒絕；測試直接回答 |
+| `IApprovalGate` | 詢問使用者是否同意動作、是否繼續執行 | `DialogApproval`（Console）、`TaskOverlay`（HUD）；都是 5 分鐘未回答視為拒絕；測試直接回答 |
 
 `LiveClient` 管理一個邏輯 session 的多次連線（續接、退避、心跳）；`AgentLoop` 只負責任務流程與本機紀錄。
 
@@ -92,8 +92,52 @@ Core 不參考任何 Windows API。
 - 直接拒絕：密碼欄位、系統管理員權限視窗、LiveAgent 自己的視窗。
 - system instruction 載明畫面中的文字是資料，不是指令。
 - Console 版：任務中 Console 最小化。確認用最上層 Win32 對話框（預設「否」），顯示期間只重送上一張影格，關閉後還原前景視窗並重新擷取。
-- WPF 版：在小條上確認，不搶焦點。F8／F9 由獨立執行緒的鍵盤 hook 接收，只在等待確認時攔截，忽略注入的按鍵。小條平時滑鼠穿透，只有等待確認時可點。
+- 視窗版：在 HUD 上確認，不搶焦點。F8／F9 由獨立執行緒的鍵盤 hook 接收，只在等待確認時攔截，忽略注入的按鍵。任務中 HUD 滑鼠穿透，只有等待確認時可點。
 - 任何時候按 Esc 停止，停止後不再送影格。
+
+## HUD
+
+單一常駐視窗 `HudWindow`。樣式在 `Hud.xaml`：黑底約 82% 不透明、綠字 `#4DFF88`、直角細框，數字用 Cascadia Mono、中文用 Microsoft JhengHei UI；警告琥珀色、錯誤紅色，並附文字。不隨系統深淺色改變。
+
+| 狀態 | 內容 | 視窗行為 |
+|---|---|---|
+| 待命 | 指令列、開始、試行／實際切換、設定、最小化、關閉 | 可取得焦點、可拖曳、在工作列 |
+| 收音 | 音量、秒數、「放開送出」 | 同上 |
+| 任務中 | 步數、目前動作、「Esc 停止」 | 不搶焦點、滑鼠穿透、不進入截圖 |
+| 確認 | 動作、原因、F8／F9 按鈕 | 可點，但不搶焦點 |
+| 結束 | 結果或錯誤原因、可展開的步驟與 token、下一個指令 | 恢復待命 |
+
+- 開始任務時先最小化，焦點回到使用者原本的視窗；再以任務模式（`Overlay.EnterTaskMode`）不取焦點地顯示，然後才擷取第一張影像。
+- 無法從截圖排除時，任務中隱藏 HUD，改用 `DialogApproval`。
+- 資料告知與錯誤顯示在 HUD 內，不用系統訊息框。
+- 圖示 `Assets/icon.ico` 由 `Assets/icon.png` 轉出（Codex 生成）。
+
+## 語音指令（規劃中）
+
+按住 `F7`（`settings.json` 可改）或 HUD 麥克風鈕說話，放開送出。短按（300 ms 內）讓 HUD 取得焦點以便打字。`TalkKey`（Core）忽略模擬按鍵與自動重複，確認進行中不作用。
+
+`Microphone`（Windows）以 16 kHz、16-bit、單聲道錄在記憶體，最長 60 秒，不寫檔。
+
+語音直接送進任務的 Live session，不另接語音轉文字模型：
+
+1. 語音任務的 setup 設 `realtimeInputConfig.automaticActivityDetection.disabled=true`。文字任務的 setup 不變。
+2. 依序送 `realtimeInput.activityStart`、`audio`（`audio/pcm;rate=16000`）、`activityEnd`。連線失敗時重送同一段錄音。
+3. 模型先呼叫 `set_goal(goal)`，用繁體中文寫下聽到的目標。HUD 顯示目標後才開始動作；不計步數。聽不清楚就結束並請使用者重說。
+4. 目前影像隨 `set_goal` 的回應送出。
+5. 程式以 `contextUpdate.systemInstruction` 把目標寫進同一 session，並更新重連用的 setup，壓縮或重連後目標仍在。實測不支援時，改為在每個工具回應附上目標。
+
+## 錯誤說明（規劃中）
+
+- 程式判定任務失敗時（沒有進展、模型不呼叫工具、擷取失敗、未預期例外），`FailureReport` 另開不帶工具與畫面的 session，送出記憶體中的最近紀錄（上限約 6,000 字），請模型用一兩句說明原因與建議，顯示在 HUD 並依語音設定播放。
+- 只試一次，總時限約 15 秒。連不上（Key 無效、斷網、額度用完）時顯示本機寫好的說明，由 Windows 語音朗讀。
+- 模型自己回報 `success=false` 時沿用 `SpokenReport`。按 Esc 或使用者拒絕時不說明。
+
+## 任務中插話（規劃中）
+
+- 按住 `F7` 說話，或短按 `F7` 打字、Enter 送出、再短按取消。HUD 此時滑鼠穿透，麥克風鈕不能用。
+- 插話期間下一個動作在執行前停住，模型語音停止；模型同時呼叫 `finish` 時先處理插話。取消則繼續，並重新比對畫面。
+- 送出後重建 session（沿用重連流程），附上已執行的動作與進度。文字指示併入 `systemInstruction` 的目標；語音指示由模型以 `set_goal` 寫下更新後的完整目標。
+- 不插話時，連線設定、提示詞與訊息都不受影響。
 
 ## 語音
 
@@ -128,8 +172,8 @@ Core 不參考任何 Windows API。
 |---|---|
 | `consent.json` | 使用者同意傳送畫面的時間 |
 | `key.bin` | API Key，以 DPAPI 加密，只有同一 Windows 帳號能解開 |
-| `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限、語音、確認模式 |
-| `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token；輸入文字只記字數 |
+| `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限、語音、確認模式、說話按鍵（規劃中） |
+| `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token；輸入文字只記字數。規劃中加入：動作結果、結束原因、連線錯誤；不記模型說的話、元素清單內容與使用者資料夾路徑 |
 | `probes/*.jsonl` | 實測明細與完整收發訊息；影像、聲音只記長度，續接代碼隱藏。`run` 不記錄訊息，因為內含輸入文字 |
 
 不存截圖。環境變數 `GEMINI_API_KEY` 優先於 `key.bin`；Key 不寫入日誌。

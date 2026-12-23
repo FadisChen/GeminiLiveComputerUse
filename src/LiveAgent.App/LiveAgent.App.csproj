@@ -3,11 +3,13 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
     <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- WPF's built-in Fluent theme (ThemeMode) is still marked experimental. -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets/icon.ico" />
     <ProjectReference Include="../LiveAgent.Windows/LiveAgent.Windows.csproj" />
     <InternalsVisibleTo Include="LiveAgent.Cli" />
   </ItemGroup>

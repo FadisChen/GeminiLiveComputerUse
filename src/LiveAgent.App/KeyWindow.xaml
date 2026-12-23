@@ -1,17 +1,23 @@
 <Window x:Class="LiveAgent.App.KeyWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Gemini API Key" Width="440" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
-        WindowStartupLocation="CenterOwner" FontFamily="Microsoft JhengHei UI">
-    <StackPanel Margin="20">
-        <Label Content="貼上 API Key(_K)" Target="{Binding ElementName=Key}" Padding="0,0,0,6" />
-        <PasswordBox x:Name="Key" MaxLength="500" PasswordChanged="OnChanged" />
-        <TextBlock Margin="0,8,0,0" Opacity="0.7" TextWrapping="Wrap" Text="加密儲存在這台電腦，只有目前的 Windows 帳號能讀取。" />
-        <DockPanel Margin="0,20,0,0" LastChildFill="False">
-            <Button x:Name="DeleteButton" DockPanel.Dock="Left" Content="刪除已儲存的 Key" Click="OnDelete" />
-            <Button DockPanel.Dock="Right" Content="取消" MinWidth="80" IsCancel="True" Margin="8,0,0,0" />
-            <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="儲存" MinWidth="80" IsDefault="True" IsEnabled="False" Click="OnSave"
-                    Style="{DynamicResource AccentButtonStyle}" />
-        </DockPanel>
-    </StackPanel>
+        Title="Gemini API Key" Width="460" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True" WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <ResourceDictionary Source="Hud.xaml" />
+    </Window.Resources>
+    <Border Background="{StaticResource Back}" BorderBrush="{StaticResource Green}" BorderThickness="1" Padding="20"
+            TextElement.Foreground="{StaticResource Green}" TextElement.FontFamily="{StaticResource Text}">
+        <StackPanel>
+            <TextBlock Text="貼上 API Key" Margin="0,0,0,8" />
+            <PasswordBox x:Name="Key" MaxLength="500" PasswordChanged="OnChanged" Background="#40000000" Foreground="{StaticResource Green}"
+                         CaretBrush="{StaticResource Green}" BorderBrush="{StaticResource Line}" Padding="8,6" AutomationProperties.Name="API Key" />
+            <TextBlock Margin="0,8,0,0" Foreground="{StaticResource Dim}" TextWrapping="Wrap" Text="加密儲存在這台電腦，只有目前的 Windows 帳號能讀取。" />
+            <DockPanel Margin="0,20,0,0" LastChildFill="False">
+                <Button x:Name="DeleteButton" DockPanel.Dock="Left" Content="刪除已儲存的 Key" Click="OnDelete" />
+                <Button DockPanel.Dock="Right" Content="取消" MinWidth="80" IsCancel="True" Margin="8,0,0,0" />
+                <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="儲存" MinWidth="80" IsDefault="True" IsEnabled="False" Click="OnSave" />
+            </DockPanel>
+        </StackPanel>
+    </Border>
 </Window>

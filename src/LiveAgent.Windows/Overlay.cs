@@ -9,7 +9,8 @@ public static class Overlay
 {
     private const int GWL_EXSTYLE = -20;
     private const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
-    private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x11, WDA_NONE = 0;
+    private const int SW_SHOWNOACTIVATE = 4;
     private const uint SWP_NOSIZE = 0x1, SWP_NOACTIVATE = 0x10;
     private const nint HWND_TOPMOST = -1;
 
@@ -28,6 +29,28 @@ public static class Overlay
         SetWindowLongPtr(window, GWL_EXSTYLE, (nint)((long)GetWindowLongPtr(window, GWL_EXSTYLE) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT));
         return SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
     }
+
+    [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
+
+    /// <summary>
+    /// Turns a shown or minimized window into one that never takes the focus, lets clicks through and stays out of
+    /// screenshots. False, with nothing changed, when it would show up in the pictures.
+    /// </summary>
+    public static bool EnterTaskMode(nint window)
+    {
+        if (!SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE)) return false;
+        SetWindowLongPtr(window, GWL_EXSTYLE, (nint)((long)GetWindowLongPtr(window, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT));
+        return true;
+    }
+
+    public static void LeaveTaskMode(nint window)
+    {
+        SetWindowDisplayAffinity(window, WDA_NONE);
+        SetWindowLongPtr(window, GWL_EXSTYLE, (nint)((long)GetWindowLongPtr(window, GWL_EXSTYLE) & ~(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)));
+    }
+
+    /// <summary>Restores a minimized window and leaves the focus where it is.</summary>
+    public static void ShowWithoutFocus(nint window) => ShowWindow(window, SW_SHOWNOACTIVATE);
 
     public static void LetClicksThrough(nint window, bool through)
     {
@@ -48,14 +71,6 @@ public static class Overlay
 
     public static void Place(nint window, System.Drawing.Rectangle at) =>
         SetWindowPos(window, HWND_TOPMOST, at.X, at.Y, at.Width, at.Height, SWP_NOACTIVATE);
-
-    /// <summary>Keeps the size; just above the taskbar.</summary>
-    public static void PlaceBottomCentre(nint window)
-    {
-        if (!GetWindowRect(window, out var r)) return;
-        var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
-        SetWindowPos(window, HWND_TOPMOST, area.Left + (area.Width - (r.Right - r.Left)) / 2, area.Bottom - (r.Bottom - r.Top) - 12, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-    }
 }
 
 /// <summary>Feeds the keyboard to <see cref="ApprovalKeys"/>. On its own thread: a busy window would make Windows drop the hook.</summary>

@@ -6,6 +6,7 @@ namespace LiveAgent.App;
 public partial class KeyWindow : Window
 {
     private readonly KeyStore _keys;
+    private bool _confirmDelete;
 
     public KeyWindow(KeyStore keys)
     {
@@ -25,7 +26,13 @@ public partial class KeyWindow : Window
 
     private void OnDelete(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "刪除已儲存的 API Key？", Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        // Asked on the button itself: the first press only says what the second one will do.
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            DeleteButton.Content = "再按一次確認刪除";
+            return;
+        }
         _keys.Delete();
         DialogResult = true;
     }
