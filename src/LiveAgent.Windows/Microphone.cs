@@ -15,10 +15,18 @@ public sealed class Microphone : IDisposable
     private readonly MemoryStream _heard = new();
     private readonly WaveInEvent _input;
 
-    /// <summary><paramref name="level"/> gets the loudness of each piece, 0 to 1, on the thread that created this.</summary>
+    private readonly ManualResetEventSlim _stopped = new();
+    private Exception? _failure;
+
+    /// <summary><paramref name="level"/> gets the loudness of each piece, 0 to 1, on the recording thread.</summary>
     public Microphone(Action<double> level)
     {
-        _input = new WaveInEvent { DeviceNumber = -1, WaveFormat = new WaveFormat(SpokenInput.Rate, 16, 1), BufferMilliseconds = 50 };
+        // Without a context "stopped" is raised on the recording thread, so that Stop can wait for it.
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try { _input = new WaveInEvent { DeviceNumber = -1, WaveFormat = new WaveFormat(SpokenInput.Rate, 16, 1), BufferMilliseconds = 50 }; }
+        finally { SynchronizationContext.SetSynchronizationContext(context); }
+        _input.RecordingStopped += (_, e) => { _failure = e.Exception; _stopped.Set(); };
         _input.DataAvailable += (_, e) =>
         {
             var room = (int)(Longest.TotalSeconds * SpokenInput.Rate * 2 - _heard.Length);
@@ -36,6 +44,8 @@ public sealed class Microphone : IDisposable
     public byte[] Stop()
     {
         _input.StopRecording();
+        _stopped.Wait(TimeSpan.FromMilliseconds(500)); // the end of the sentence is still on its way
+        if (_failure is { } e) throw new CommandException("錄音中斷：" + e.Message);
         lock (_heard) return _heard.ToArray();
     }
 

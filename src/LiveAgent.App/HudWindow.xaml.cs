@@ -199,7 +199,8 @@ public partial class HudWindow : Window
         try
         {
             _heardSince = Environment.TickCount64;
-            _microphone = new Microphone(level => Level.Width = Math.Min(1, level * 2) * Math.Max(0, ((FrameworkElement)Level.Parent).ActualWidth - 2));
+            // The level arrives on the recording thread.
+            _microphone = new Microphone(level => Dispatcher.BeginInvoke(() => Level.Width = Math.Min(1, level * 2) * Math.Max(0, ((FrameworkElement)Level.Parent).ActualWidth - 2)));
         }
         catch (CommandException x) when (_interjection is not null)
         {
@@ -227,7 +228,16 @@ public partial class HudWindow : Window
         _listening.Stop();
         Show(ListenPanel, false);
         byte[] heard;
-        using (microphone) heard = microphone.Stop();
+        try
+        {
+            using (microphone) heard = microphone.Stop();
+        }
+        catch (CommandException x)
+        {
+            if (_interjection is null) _ = NoticeAsync("無法收音", x.Message);
+            else { SetStatus(x.Message); _interjection.Cancel(); }
+            return;
+        }
         if (!send) return;
         if (_interjection is { } interjection)
         {
