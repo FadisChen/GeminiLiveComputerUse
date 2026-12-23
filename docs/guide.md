@@ -220,4 +220,4 @@ flowchart TD
 
 **F7 沒有反應？** 有些遠端控制軟體送出的按鍵會被視為模擬按鍵。可改 `settings.json` 的 `TalkKey`，或用麥克風鈕。
 
-**點錯位置？** 先用 `probe grounding` 量座標準確度。
+**點錯位置？** 先用 `probe grounding` 量座標準確度。重要動作模式遇到一般按鈕名稱不符時會回傳新圖與元素座標，請檢查日誌的「未點擊」。比較同一起始畫面的任務時，分開看 ReceiveMs、ActionMs、SettleMs 與 token 等待事件。

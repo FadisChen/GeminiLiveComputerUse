@@ -40,6 +40,14 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
     public Target Resolve(int x, int y)
     {
         if (Refusal(x, y) is { } refusal) return new Target(x, y, null, Refusal: refusal);
+        // One timeout for the entire search, including all 16 neighbours.
+        var started = Stopwatch.GetTimestamp();
+        return Lookup(() => FindTarget(x, y, started))
+            ?? new Target(x, y, null, Refusal: "無法完成位置核對，請重新確認畫面或改用快捷鍵");
+    }
+
+    private Target? FindTarget(int x, int y, long started)
+    {
         var hit = At(x, y);
         if (hit is { Interactive: true }) return new Target(x, y, hit);
 
@@ -47,7 +55,15 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
         var near = new HashSet<ElementInfo>();
         foreach (var radius in new[] { SnapRadius / 2, SnapRadius })
             foreach (var (dx, dy) in new[] { (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1) })
-                if (Refusal(x + dx * radius, y + dy * radius) is null && At(x + dx * radius, y + dy * radius) is { Interactive: true } e && e.Role != "文件") near.Add(e);
+            {
+                if (Stopwatch.GetElapsedTime(started) >= LookupTimeout) return null;
+                int px = x + dx * radius, py = y + dy * radius;
+                if (Refusal(px, py) is null && At(px, py) is { Interactive: true } e && e.Role != "文件")
+                {
+                    near.Add(e);
+                    if (near.Count > 1) return new Target(x, y, hit);
+                }
+            }
         if (near.Count != 1) return new Target(x, y, hit);
         var only = near.First();
         return new Target(Math.Clamp(x, only.Left + 2, Math.Max(only.Left + 2, only.Left + only.Width - 3)),
@@ -68,18 +84,18 @@ public sealed class DesktopExecutor(bool allowOwnWindows = false) : IExecutor, I
     }
 
     /// <summary>The interactive element around the point, else whatever is there.</summary>
-    private ElementInfo? At(int x, int y) => Lookup(() =>
+    private ElementInfo? At(int x, int y)
     {
         var element = _automation.FromPoint(new DrawingPoint(x, y));
         var first = Info(element);
         var walker = _automation.TreeWalkerFactory.GetControlViewWalker();
         for (var i = 0; element is not null && i < MaxParents; i++)
         {
-            if (Info(element) is { Interactive: true } info && info.Contains(x, y)) return info;
+            if ((i == 0 ? first : Info(element)) is { Interactive: true } info && info.Contains(x, y)) return info;
             element = walker.GetParent(element);
         }
         return first;
-    });
+    }
 
     public ElementInfo? Focused() => Lookup(() => Info(_automation.FocusedElement()));
 

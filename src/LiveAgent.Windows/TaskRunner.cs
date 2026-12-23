@@ -31,7 +31,8 @@ public static class TaskRunner
         // Of what the loop reports only trouble is kept: the rest repeats the steps or holds what was typed or said.
         void Progress(string text)
         {
-            if (text.StartsWith("重新連線", StringComparison.Ordinal) || text.StartsWith("提醒模型", StringComparison.Ordinal)) Note(text);
+            if (text.StartsWith("重新連線", StringComparison.Ordinal) || text.StartsWith("提醒模型", StringComparison.Ordinal) ||
+                text.StartsWith("接近每分鐘 token", StringComparison.Ordinal)) Note(text);
             status(text);
         }
         var goal = request.Goal;

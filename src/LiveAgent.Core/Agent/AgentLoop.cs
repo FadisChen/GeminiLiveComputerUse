@@ -35,7 +35,12 @@ public sealed record GoalSource(Func<string, string> InstructionFor, string? Typ
     Action<string>? OnGoal = null, Interjection? Interjection = null);
 
 /// <summary>One attempted action, for the console and the run log.</summary>
-public sealed record StepRecord(int Step, string Description, string Log, string Outcome, bool Performed, string? Element, int ContextTokens, int TokensPerMinute);
+public sealed record StepRecord(int Step, string Description, string Log, string Outcome, bool Performed, string? Element, int ContextTokens, int TokensPerMinute)
+{
+    public long ReceiveMs { get; init; }
+    public long ActionMs { get; init; }
+    public long SettleMs { get; init; }
+}
 
 /// <summary>
 /// Look → decide → check → act → look again, until the model finishes or a limit is reached. Runs one action at a time and
@@ -68,6 +73,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private int _lastPrompt;
     private bool _forgot;
     private int _steps;
+    private TimeSpan _receiveTime;
     /// <summary>How many actions had been performed when the model was last asked to check its success.</summary>
     private int _checked;
     private int _checks;
@@ -80,7 +86,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     /// <summary>The calls with which the model ended the task; they are not answered yet.</summary>
     public IReadOnlyList<ToolCall> FinishCalls { get; private set; } = [];
 
-    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null, bool ConnectionFault = false, bool Superseded = false);
+    private sealed record Outcome(string Message, bool Ok, bool Performed, string? Stop = null, bool ConnectionFault = false, bool Superseded = false, string? Elements = null);
 
     public async Task<RunResult> RunAsync(CancellationToken ct)
     {
@@ -105,6 +111,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         while (true)
         {
             Inbound? inbound;
+            var receiving = _time.GetTimestamp();
             try { inbound = await client.ReceiveAsync(turnEnded ? TurnGrace : options.ReplyTimeout, ct).ConfigureAwait(false); }
             catch (LiveClosedException e) when (e.Kind != CloseKind.Fatal)
             {
@@ -113,6 +120,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
                 continue;
             }
 
+            _receiveTime += _time.GetElapsedTime(receiving);
             if (inbound is null)
             {
                 // Silence while the user is speaking up is not the model's fault.
@@ -191,7 +199,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
                 await Task.Delay(options.AfterApproval, _time, ct).ConfigureAwait(false);
             }
             _steps++;
+            var started = _time.GetTimestamp();
             var (result, element) = await StepAsync(call, action, ct).ConfigureAwait(false);
+            var actionTime = _time.GetElapsedTime(started);
             outcome = result;
             if (outcome.Performed)
             {
@@ -199,13 +209,27 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
                 _last = action;
                 _lastOutcome = outcome.Message;
             }
-            onStep?.Invoke(new StepRecord(_steps, action.Describe(), action.Log(), outcome.Message, outcome.Performed, element, meter.LastTurn, meter.InWindow()));
+            var settling = _time.GetTimestamp();
+            try
+            {
+                if (outcome.Performed) await SettleAsync(action, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Preserve the execution record even if capture fails or Esc interrupts settling.
+                onStep?.Invoke(new StepRecord(_steps, action.Describe(), action.Log(), outcome.Message, outcome.Performed, element, meter.LastTurn, meter.InWindow())
+                {
+                    ReceiveMs = (long)_receiveTime.TotalMilliseconds,
+                    ActionMs = (long)actionTime.TotalMilliseconds,
+                    SettleMs = (long)_time.GetElapsedTime(settling).TotalMilliseconds,
+                });
+            }
+            _receiveTime = TimeSpan.Zero;
             if (outcome.Stop is { } stop) return End(RunStatus.Cancelled, stop);
             // The session that asked for this action is gone.
             if (outcome.Superseded) return null;
         }
 
-        if (outcome.Performed) await SettleAsync(ct).ConfigureAwait(false);
         // Nothing changes in a dry run, except that requests can still make no sense.
         // A step lost to the connection says nothing about the task.
         bool? changed = outcome.ConnectionFault || (options.DryRun && outcome.Ok) ? null : outcome.Performed && ProgressWatch.Changed(before, _frame);
@@ -219,6 +243,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
             return null;
         }
         var response = new JsonObject { [outcome.Ok ? "result" : "error"] = outcome.Message };
+        if (outcome.Elements is { } elements) response["elements"] = elements;
         var answers = new List<(ToolCall, JsonObject)> { (call, response) };
         foreach (var extra in calls.Skip(1))
             answers.Add((extra, new JsonObject { ["error"] = "一次只能執行一個動作，這個動作沒有執行。" }));
@@ -351,6 +376,17 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         if (safety.Verdict == Verdict.Refuse) return (new("已擋下：" + safety.Reason, false, false), element);
         if (options.DryRun)
             return (new((safety.Verdict == Verdict.Confirm ? $"（實際執行時需要確認：{safety.Reason}）" : "") + "試行模式：沒有實際執行，請假設已成功並繼續規劃。", true, false), element);
+        // Important suppresses ordinary confirmation prompts. A named control that contradicts
+        // the request needs fresh coordinates instead of silently accepting the wrong click.
+        if (options.Confirm == ConfirmMode.Important && safety.Verdict == Verdict.Allow &&
+            action is ClickAction click && target?.Element is { Interactive: true, Editable: false } hit &&
+            !string.IsNullOrWhiteSpace(hit.Name) && !SafetyPolicy.Matches(click.Target.Label, hit.Name))
+        {
+            _frame = screen.Capture();
+            var listing = executor.ListElements(_frame, 1500);
+            return (new($"未點擊：該位置是{hit.Role}「{hit.Name}」。請依新畫面與 elements 重新定位，使用清單原名或改用快捷鍵。", false, false,
+                Elements: listing), element);
+        }
         if (safety.Verdict == Verdict.Confirm)
         {
             status?.Invoke($"等待確認：{action.Describe()}（{safety.Reason}）");
@@ -380,7 +416,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private bool Changed(AgentAction action, Target? target, Frame now) => action switch
     {
         WaitAction or OpenAppAction or OpenUrlAction => false,
-        _ when target is not null => FrameDiff.Around(_frame, now, target.X, target.Y) > StaleShare,
+        _ when target is not null => _frame.Foreground != now.Foreground || FrameDiff.Around(_frame, now, target.X, target.Y) > StaleShare,
         // Keys go to whatever window is in front.
         _ => _frame.Foreground != now.Foreground,
     };
@@ -396,16 +432,24 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private static bool Near(Point a, Point b) => Math.Abs(a.X - b.X) <= 15 && Math.Abs(a.Y - b.Y) <= 15;
 
     /// <summary>Waits until two looks in a row are the same, or the limit.</summary>
-    private async Task SettleAsync(CancellationToken ct)
+    private async Task SettleAsync(AgentAction action, CancellationToken ct)
     {
         var started = _time.GetTimestamp();
-        await Task.Delay(options.SettleFirst, _time, ct).ConfigureAwait(false);
+        // Wait already slept in the executor. Scroll feedback is normally immediate.
+        // Keep the original delay for clicks, launches and input that may navigate.
+        var first = action switch
+        {
+            WaitAction => TimeSpan.Zero,
+            ScrollAction => options.SettleFirst / 4,
+            _ => options.SettleFirst,
+        };
+        await Task.Delay(first, _time, ct).ConfigureAwait(false);
         var previous = screen.Capture();
         while (_time.GetElapsedTime(started) < options.SettleMax)
         {
             await Task.Delay(options.SettlePoll, _time, ct).ConfigureAwait(false);
             var next = screen.Capture();
-            var share = FrameDiff.Whole(previous, next);
+            var share = previous.Foreground == next.Foreground ? FrameDiff.Whole(previous, next) : 1;
             previous = next;
             if (share < SettledShare) break;
         }

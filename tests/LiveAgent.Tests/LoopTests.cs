@@ -146,6 +146,33 @@ public class LoopTests
     }
 
     [Fact]
+    public async Task Wrong_button_returns_fresh_coordinates_then_only_the_corrected_click_runs()
+    {
+        _desktop.Element = _desktop.Element! with { Name = "退格鍵" };
+        var (_, server) = await Run((c, _, n) =>
+        {
+            if (n == 2) _desktop.Element = _desktop.Element! with { Name = "複製" };
+            c.Say(n switch { 1 => Click("a", target: "複製"), 2 => Click("b", 620, "複製"), _ => Finish });
+        }, new AgentOptions { DryRun = false, Confirm = ConfirmMode.Important });
+
+        Assert.Equal(620, Assert.IsType<ClickAction>(Assert.Single(_desktop.Executed)).Target.X);
+        Assert.Empty(_desktop.Asked);
+        var answer = server.Sent.ElementAt(2)["toolResponse"]!["functionResponses"]![0]!;
+        Assert.NotNull(answer["parts"]);
+        Assert.Contains("退格鍵", answer["response"]!["error"]!.ToString());
+        Assert.Equal("清單", answer["response"]!["elements"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Foreground_switch_blocks_click_even_if_pixels_are_identical()
+    {
+        _desktop.OnAsk = () => _desktop.Foreground = 2;
+        await Run((c, _, n) => c.Say(n == 1 ? Click("a", target: "刪除") : Finish));
+        Assert.Single(_desktop.Asked);
+        Assert.Empty(_desktop.Executed);
+    }
+
+    [Fact]
     public async Task Important_mode_still_asks_before_deleting()
     {
         await Run((c, _, n) => c.Say(n == 1 ? Click("a", target: "刪除") : Finish), new AgentOptions { DryRun = false, Confirm = ConfirmMode.Important });

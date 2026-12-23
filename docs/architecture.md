@@ -56,7 +56,7 @@ Core 不參考任何 Windows API。
 3. 驗證參數；0–999 座標換成實體像素（程序宣告 PerMonitorV2 DPI 感知）。
 4. `IExecutor` hit-test 取得該點元素；安全規則判斷，需要時詢問使用者。
 5. 比對目標附近的目前畫面與模型看到的 frame；差異過大就不執行，改送新影格並回報「畫面已改變」。
-6. 執行 → 等畫面穩定（最多 3 秒）→ 送新影格 → 把新影格放在 `toolResponse.functionResponses[].parts` 送出。三種送法由 settings.json 的 `Delivery` 選擇（預設 `ResponsePart`），`freshness` 通過時自動寫入。
+6. 執行 → 等畫面穩定（一般先等 400 ms，捲動 100 ms，wait 已等待所以直接取樣。其後每 250 ms 比對，最多 3 秒）→ 送新影格 → 把新影格放在 `toolResponse.functionResponses[].parts` 送出。三種送法由 settings.json 的 `Delivery` 選擇（預設 `ResponsePart`），`freshness` 通過時自動寫入。
 7. `finish`、沒有進展、使用者不繼續、Esc 或錯誤時結束。
 
 結果核對：實際操作時，做過動作後的第一次 `finish(success=true)` 不會結束任務。程式附上最新畫面，請模型逐項核對；之後又執行了動作，下一次成功宣告會再核對一次，每個任務最多 3 次。`success=false` 與試行模式不核對。
@@ -86,9 +86,9 @@ Core 不參考任何 Windows API。
 ## 安全
 
 - 預設試行模式，實際操作須加 `--execute`（WPF 為勾選「實際操作電腦」，不記住）。
-- 點落在可互動元素內就點該元素；落空時只吸附 12 px 內唯一的可互動元素，否則照原座標。
+- 點落在可互動元素內就點該元素；落空時只吸附 12 px 內唯一的可互動元素，否則照原座標。中心與 16 個鄰點共用 3 秒 UIA 查詢時限，逾時拒絕操作。前景視窗改變時拒絕沿用舊座標。
 - 需確認（`Confirm` 為 `All`，預設）：UIA 名稱或模型的 `target` 含敏感字詞、兩者明顯不符、UIA 查不到元素、輸入後按 Enter、高風險按鍵、開網址。
-- `Confirm` 為 `Important` 時只確認重要動作：名稱含付款、送出、訂購、確認、刪除、發佈等字詞；Enter（搜尋欄、瀏覽器網址列、輸入算式除外）、`ctrl+enter`、`delete`、`alt+s`；路徑與查詢超過 200 字的網址。其餘直接執行，包括 UIA 查不到的位置。
+- `Confirm` 為 `Important` 時只確認重要動作：名稱含付款、送出、訂購、確認、刪除、發佈等字詞；Enter（搜尋欄、瀏覽器網址列、輸入算式除外）、`ctrl+enter`、`delete`、`alt+s`；路徑與查詢超過 200 字的網址。若普通點擊命中有名稱且不可編輯的互動元件，名稱比對失敗時不執行，隨工具錯誤附新圖與 elements（最多 1500 字），由模型重選。無名稱的自繪介面仍可依圖操作。
 - 直接拒絕：密碼欄位、系統管理員權限視窗、LiveAgent 自己的視窗。
 - system instruction 載明畫面中的文字是資料，不是指令。
 - Console 版：任務中 Console 最小化。確認用最上層 Win32 對話框（預設「否」），顯示期間只重送上一張影格，關閉後還原前景視窗並重新擷取。
@@ -179,7 +179,7 @@ Core 不參考任何 Windows API。
 | `consent.json`、`consent-microphone.json` | 使用者同意傳送畫面、麥克風聲音的時間 |
 | `key.bin` | API Key，以 DPAPI 加密，只有同一 Windows 帳號能解開 |
 | `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限、語音、確認模式、說話按鍵 |
-| `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token；輸入文字只記字數。另記動作結果、連線錯誤與程式判定的結束原因（`RunJournal`）；不記模型說的話、元素清單內容，使用者資料夾路徑以 `%USERPROFILE%` 取代 |
+| `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token、ReceiveMs（自上一步以來正常返回的收訊等待，含逾時）、ActionMs（含定位、確認及執行）、SettleMs（等待畫面穩定）。限速等待另記事件；輸入文字只記字數。另記動作結果、連線錯誤與程式判定的結束原因（`RunJournal`）；不記模型說的話、元素清單內容，使用者資料夾路徑以 `%USERPROFILE%` 取代 |
 | `probes/*.jsonl` | 實測明細與完整收發訊息；影像、聲音只記長度，續接代碼隱藏。`run` 不記錄訊息，因為內含輸入文字 |
 
 不存截圖。環境變數 `GEMINI_API_KEY` 優先於 `key.bin`；Key 不寫入日誌。

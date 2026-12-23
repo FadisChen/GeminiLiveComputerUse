@@ -1,0 +1,17 @@
+name: Windows build and tests
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build LiveAgent.slnx -c Release
+      - run: dotnet test tests/LiveAgent.Tests -c Release --no-build

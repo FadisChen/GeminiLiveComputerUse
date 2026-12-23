@@ -14,7 +14,7 @@ public sealed class RunJournal(string userFolder)
     {
         var outcome = s.Log == Listing ? null : Clean(s.Outcome);
         Add($"第 {s.Step} 步 {Clean(s.Log)}（{(s.Performed ? "有執行" : "沒有執行")}）{(outcome is null ? "" : "：" + outcome)}");
-        return new { s.Step, action = Clean(s.Log), s.Performed, s.Element, outcome, s.ContextTokens, s.TokensPerMinute };
+        return new { s.Step, action = Clean(s.Log), s.Performed, s.Element, outcome, s.ContextTokens, s.TokensPerMinute, s.ReceiveMs, s.ActionMs, s.SettleMs };
     }
 
     /// <summary>Trouble with the connection or with the model.</summary>
