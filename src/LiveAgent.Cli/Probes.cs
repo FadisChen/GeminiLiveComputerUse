@@ -11,7 +11,7 @@ namespace LiveAgent.Cli;
 /// <summary>The go/no-go measurements of docs/features.md. Only windows made for the test (and Calculator) are on the screen.</summary>
 internal sealed class Probes(string key, Settings settings)
 {
-    public static readonly string[] Names = ["connect", "grounding", "freshness", "tokens", "endurance"];
+    public static readonly string[] Names = ["connect", "grounding", "freshness", "tokens", "endurance", "voice"];
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(45);
     private readonly TokenMeter _meter = new(settings.TokensPerMinute);
     private readonly List<string> _results = [];
@@ -31,6 +31,7 @@ internal sealed class Probes(string key, Settings settings)
             "grounding" => await GroundingAsync(log, ct),
             "freshness" => await FreshnessAsync(log, ct),
             "tokens" => await TokensAsync(log, ct),
+            "voice" => await VoiceAsync(ct),
             _ => await EnduranceAsync(log, ct),
         };
         Result($"{name}：{(passed ? "通過" : "未通過")}");
@@ -97,6 +98,25 @@ internal sealed class Probes(string key, Settings settings)
 
     private static int? Number(ToolCall? call) =>
         double.TryParse(call?.Args["number"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var d) ? (int)d : null;
+
+    // ---- voice ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// What a spoken task relies on and the documentation does not promise: recorded speech leads to set_goal with what was
+    /// said. The voice of Windows speaks the sentence.
+    /// </summary>
+    private async Task<bool> VoiceAsync(CancellationToken ct)
+    {
+        var speech = await SynthesizedSpeech.RecordAsync("請在小算盤計算一百二十三乘以四百五十六。", ct);
+        var setup = settings.Setup(AgentPrompt.Instruction(null, false), AgentPrompt.VoiceTools()) with { Voice = true };
+        await using var client = new LiveClient(() => new RecordingTransport(new WebSocketLiveTransport(), _log.Write), key, setup, log: Say);
+        await client.ConnectAsync(ct);
+        client.SendSpeech(speech);
+        var call = await CallAsync(client, null, ct);
+        var goal = call?.Name == AgentPrompt.SetGoalName ? call.Args["goal"]?.ToString() ?? "" : "";
+        Result($"錄音 {speech.Length / 32000.0:0.0} 秒 → {call?.Name ?? "沒有呼叫工具"}「{goal}」");
+        return goal.Contains("小算盤") && (goal.Contains("123") || goal.Contains("一百二十三")) && (goal.Contains("456") || goal.Contains("四百五十六"));
+    }
 
     // ---- grounding -----------------------------------------------------------------------------
 

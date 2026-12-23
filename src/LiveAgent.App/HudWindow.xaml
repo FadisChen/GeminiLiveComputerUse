@@ -76,9 +76,18 @@
                     </ItemsControl>
                 </ScrollViewer>
 
+                <StackPanel x:Name="ListenPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                    <TextBlock x:Name="ListenText" Foreground="{StaticResource Amber}" />
+                    <Border Height="6" Margin="0,4,0,0" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                        <Rectangle x:Name="Level" Fill="{StaticResource Green}" HorizontalAlignment="Left" Width="0" />
+                    </Border>
+                </StackPanel>
+
                 <DockPanel x:Name="CommandRow" Margin="0,10,0,0">
                     <TextBlock DockPanel.Dock="Left" Text="&gt;" FontFamily="{StaticResource Mono}" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center" />
                     <Button x:Name="StartButton" DockPanel.Dock="Right" Content="開始" MinWidth="72" Margin="8,0,0,0" Click="OnStart" />
+                    <Button x:Name="MicButton" DockPanel.Dock="Right" Content="&#xE720;" FontFamily="{StaticResource Glyph}" FontSize="16" Margin="8,0,0,0" Focusable="False"
+                            PreviewMouseLeftButtonDown="OnMicDown" PreviewMouseLeftButtonUp="OnMicUp" AutomationProperties.Name="按住說話" ToolTip="按住說話" />
                     <Grid>
                         <TextBox x:Name="Goal" AcceptsReturn="False" TextWrapping="Wrap" MaxLines="4" MaxLength="2000" VerticalScrollBarVisibility="Auto"
                                  KeyDown="OnGoalKey" TextChanged="OnGoalChanged" AutomationProperties.Name="要完成什麼" />
@@ -89,11 +98,14 @@
             </StackPanel>
 
             <!-- A task: one line. -->
-            <DockPanel x:Name="StatusRow" Visibility="Collapsed">
-                <TextBlock DockPanel.Dock="Right" Text="Esc 停止" Margin="16,0,0,0" Foreground="{StaticResource Amber}" />
-                <TextBlock x:Name="StepText" DockPanel.Dock="Left" FontFamily="{StaticResource Mono}" Margin="0,0,10,0" />
-                <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Text="準備中" />
-            </DockPanel>
+            <StackPanel x:Name="StatusRow" Visibility="Collapsed">
+                <TextBlock x:Name="GoalLine" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{StaticResource Dim}" Margin="0,0,0,4" />
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="Esc 停止" Margin="16,0,0,0" Foreground="{StaticResource Amber}" />
+                    <TextBlock x:Name="StepText" DockPanel.Dock="Left" FontFamily="{StaticResource Mono}" Margin="0,0,10,0" />
+                    <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Text="準備中" />
+                </DockPanel>
+            </StackPanel>
 
             <StackPanel x:Name="Question" Visibility="Collapsed">
                 <TextBlock x:Name="QuestionTitle" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource Amber}" />

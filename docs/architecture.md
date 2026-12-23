@@ -112,19 +112,21 @@ Core 不參考任何 Windows API。
 - 資料告知與錯誤顯示在 HUD 內，不用系統訊息框。
 - 圖示 `Assets/icon.ico` 由 `Assets/icon.png` 轉出（Codex 生成）。
 
-## 語音指令（規劃中）
+## 語音指令
 
-按住 `F7`（`settings.json` 可改）或 HUD 麥克風鈕說話，放開送出。短按（300 ms 內）讓 HUD 取得焦點以便打字。`TalkKey`（Core）忽略模擬按鍵與自動重複，確認進行中不作用。
+按住 `F7`（`settings.json` 的 `TalkKey`）或 HUD 麥克風鈕說話，放開送出。短按（300 ms 內）讓 HUD 取得焦點以便打字。`TalkKey`（Core）忽略模擬按鍵與自動重複；任務進行中不作用。
 
-`Microphone`（Windows）以 16 kHz、16-bit、單聲道錄在記憶體，最長 60 秒，不寫檔。
+`Microphone`（Windows）以 16 kHz、16-bit、單聲道錄在記憶體，最長 60 秒，不寫檔。太短或沒聲音的錄音（`SpokenInput.Audible`）不送出。
 
-語音直接送進任務的 Live session，不另接語音轉文字模型：
+語音直接送給 `gemini-4-live`，不另接語音轉文字模型。分兩個 session：
 
-1. 語音任務的 setup 設 `realtimeInputConfig.automaticActivityDetection.disabled=true`。文字任務的 setup 不變。
-2. 依序送 `realtimeInput.activityStart`、`audio`（`audio/pcm;rate=16000`）、`activityEnd`。連線失敗時重送同一段錄音。
-3. 模型先呼叫 `set_goal(goal)`，用繁體中文寫下聽到的目標。HUD 顯示目標後才開始動作；不計步數。聽不清楚就結束並請使用者重說。
-4. 目前影像隨 `set_goal` 的回應送出。
-5. 程式以 `contextUpdate.systemInstruction` 把目標寫進同一 session，並更新重連用的 setup，壓縮或重連後目標仍在。實測不支援時，改為在每個工具回應附上目標。
+1. **聽目標**：setup 設 `realtimeInputConfig.automaticActivityDetection.disabled=true`，工具多一個 `set_goal`。依序送 `realtimeInput.activityStart`、`audio`（`audio/pcm;rate=16000`）、`activityEnd`，不附畫面。
+2. 模型呼叫 `set_goal(goal)` 寫下聽到的目標；HUD 顯示後才繼續，不計步數。聽不清楚就以 `finish` 或空的目標結束。
+3. **執行**：`LiveClient.Restart` 開一個與打字任務相同 setup 的新 session，送出目前畫面。之後的壓縮與重連和打字任務一樣。
+
+聽目標的 session 不用來執行任務：實測它看不到工具回應前送的影格（見 [decisions.md](decisions.md)）。
+
+麥克風另有一次性的告知與同意（`consent-microphone.json`），第一次按住時詢問。
 
 ## 錯誤說明（規劃中）
 
@@ -170,9 +172,9 @@ Core 不參考任何 Windows API。
 
 | 檔案 | 內容 |
 |---|---|
-| `consent.json` | 使用者同意傳送畫面的時間 |
+| `consent.json`、`consent-microphone.json` | 使用者同意傳送畫面、麥克風聲音的時間 |
 | `key.bin` | API Key，以 DPAPI 加密，只有同一 Windows 帳號能解開 |
-| `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限、語音、確認模式、說話按鍵（規劃中） |
+| `settings.json` | 模型、解析度、擷取範圍、送法、壓縮門檻、每分鐘 token 上限、語音、確認模式、說話按鍵 |
 | `runs/*.jsonl` | 每步的動作、是否執行、元素名稱、token；輸入文字只記字數。規劃中加入：動作結果、結束原因、連線錯誤；不記模型說的話、元素清單內容與使用者資料夾路徑 |
 | `probes/*.jsonl` | 實測明細與完整收發訊息；影像、聲音只記長度，續接代碼隱藏。`run` 不記錄訊息，因為內含輸入文字 |
 

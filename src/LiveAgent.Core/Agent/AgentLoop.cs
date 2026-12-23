@@ -26,6 +26,12 @@ public sealed record AgentOptions
     public TimeSpan SettleMax { get; init; } = TimeSpan.FromSeconds(3);
 }
 
+/// <summary>
+/// A goal the user spoke. <paramref name="InstructionFor"/> makes the system instruction once the model has written the
+/// goal down, and <paramref name="OnGoal"/> shows it before anything is done.
+/// </summary>
+public sealed record SpokenGoal(byte[] Pcm, Func<string, string> InstructionFor, Action<string>? OnGoal = null);
+
 /// <summary>One attempted action, for the console and the run log.</summary>
 public sealed record StepRecord(int Step, string Description, string Log, string Outcome, bool Performed, string? Element, int ContextTokens, int TokensPerMinute);
 
@@ -35,7 +41,8 @@ public sealed record StepRecord(int Step, string Description, string Log, string
 /// With a <paramref name="speaker"/>, what the model says meanwhile is heard.
 /// </summary>
 public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor executor, IApprovalGate approvals, TokenMeter meter,
-    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null, ISpeaker? speaker = null)
+    AgentOptions options, TimeProvider? time = null, Action<string>? status = null, Action<StepRecord>? onStep = null, ISpeaker? speaker = null,
+    SpokenGoal? spoken = null)
 {
     private const double StaleShare = 0.15;
     private const double SettledShare = 0.002;
@@ -43,6 +50,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private const int MaxNudges = 2;
     private const int MaxNotes = 300;
     private const int MaxChecks = 3;
+    private const string Opening = "這是目前的螢幕。請依目標呼叫第一個工具。";
     private static readonly TimeSpan TurnGrace = TimeSpan.FromSeconds(5);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -61,6 +69,8 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private int _checked;
     private int _checks;
     private int _resyncs;
+    /// <summary>The spoken goal as the model wrote it down; null until then.</summary>
+    private string? _goal;
 
     /// <summary>The calls with which the model ended the task; they are not answered yet.</summary>
     public IReadOnlyList<ToolCall> FinishCalls { get; private set; } = [];
@@ -73,7 +83,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         {
             await client.ConnectAsync(ct).ConfigureAwait(false);
             _frame = screen.Capture();
-            client.SendTurn("這是目前的螢幕。請依目標呼叫第一個工具。", _frame.Jpeg);
+            // A spoken task sends the speech alone: the picture goes to the session that carries it out.
+            if (spoken is null) client.SendTurn(Opening, _frame.Jpeg);
+            else client.SendSpeech(spoken.Pcm);
             return await LoopAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return End(RunStatus.Cancelled, "已停止任務。"); }
@@ -138,6 +150,7 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
     private async Task<RunResult?> HandleAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
     {
         var call = calls[0];
+        if (spoken is not null && await HandleGoalAsync(calls, ct).ConfigureAwait(false) is { Handled: true } goal) return goal.End;
         var parsed = ActionParser.Parse(call.Name, call.Args);
         if (parsed.Action is FinishAction finish)
         {
@@ -204,6 +217,36 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         await PaceAsync(ct).ConfigureAwait(false);
         client.SendToolResponse(answers, _frame.Id != before.Id ? _frame.Jpeg : null, options.Delivery);
         return null;
+    }
+
+    /// <summary>The first calls of a spoken task: nothing is done until the goal is written down and shown.</summary>
+    private async Task<(bool Handled, RunResult? End)> HandleGoalAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
+    {
+        var call = calls[0];
+        if (_goal is not null) return (false, null);
+        // finish passes: it is how the model says it could not make out the words.
+        if (call.Name == "finish") return (false, null);
+        if (call.Name != AgentPrompt.SetGoalName)
+        {
+            if (!client.Connected || client.GoAway)
+            {
+                await ResyncAsync(client.GoAway ? "伺服器要求換線" : "連線中斷", ct).ConfigureAwait(false);
+                return (true, null);
+            }
+            await PaceAsync(ct).ConfigureAwait(false);
+            client.SendToolResponse(calls.Select(c => (c, new JsonObject { ["error"] = "請先呼叫 set_goal 寫下使用者的目標。" })).ToList(), null, options.Delivery);
+            return (true, null);
+        }
+        var goal = call.Args["goal"]?.ToString().ReplaceLineEndings(" ").Trim();
+        if (string.IsNullOrEmpty(goal)) return (true, End(RunStatus.Failed, "沒有聽清楚要做什麼，請再說一次。"));
+        _goal = goal;
+        spoken!.OnGoal?.Invoke(goal);
+        client.Restart(spoken.InstructionFor(goal), AgentPrompt.Tools());
+        await client.ConnectAsync(ct).ConfigureAwait(false);
+        _frame = screen.Capture();
+        await PaceAsync(ct).ConfigureAwait(false);
+        client.SendTurn(Opening, _frame.Jpeg);
+        return (true, null);
     }
 
     private async Task AskToVerifyAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct)
@@ -326,7 +369,9 @@ public sealed class AgentLoop(LiveClient client, IScreen screen, IExecutor execu
         (_lastPrompt, _forgot) = (0, false); // the recap below covers it
         _frame = screen.Capture();
         await PaceAsync(ct).ConfigureAwait(false);
-        client.SendTurn(Recap(resumed), _frame.Jpeg);
+        // Without a goal there is nothing to recap: the speech is all there is.
+        if (spoken is not null && _goal is null) client.SendSpeech(spoken.Pcm);
+        else client.SendTurn(Recap(resumed), _frame.Jpeg);
         status?.Invoke(resumed ? "已續接原本的對話" : "已用本機紀錄建立新對話");
     }
 

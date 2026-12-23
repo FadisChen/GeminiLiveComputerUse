@@ -5,11 +5,13 @@ namespace LiveAgent.Core.Agent;
 /// <summary>The system instruction and the tools. The goal lives in the instruction because context compression keeps only that.</summary>
 public static class AgentPrompt
 {
-    public static string Instruction(string goal, bool dryRun, bool speak = false) => $"""
+    public const string SetGoalName = "set_goal";
+
+    /// <summary><paramref name="goal"/> is null while it is only in the user's recorded speech.</summary>
+    public static string Instruction(string? goal, bool dryRun, bool speak = false) => $"""
         你是 Windows 11 電腦操作助理，看著使用者的螢幕影像，一步一步操作電腦完成目標。
 
-        使用者的目標：
-        {goal}
+        {(goal is null ? "使用者用語音說出目標。第一步一定先呼叫 set_goal，goal 用繁體中文如實寫下你聽到的目標，不要增減。聽不清楚或聽不出要做什麼時，呼叫 finish（success=false）請使用者再說一次，不要猜。" : "使用者的目標：\n" + goal)}
 
         規則：
         - 每次只呼叫一個工具，呼叫後會收到結果與新的螢幕影像。一律依最新的影像判斷，不要沿用舊影像的位置。
@@ -64,6 +66,15 @@ public static class AgentPrompt
             if (tool["name"]!.ToString() is not "finish" && tool["parameters"]?["properties"] is JsonObject properties)
                 properties["progress"] = P("STRING", "完成一個階段時填：已完成、剩餘的工作與之後需要的資料，最多 300 字");
         return new JsonArray([.. all.Where(t => only.Length == 0 || only.Contains(t["name"]!.ToString()))]);
+    }
+
+    /// <summary>The tools of a spoken task: the usual ones and the one that writes the goal down.</summary>
+    public static JsonArray VoiceTools()
+    {
+        var tools = Tools();
+        tools.Insert(0, Tool(SetGoalName, "寫下使用者用語音交代的目標。語音任務的第一步。",
+            new JsonObject { ["goal"] = new JsonObject { ["type"] = "STRING", ["description"] = "繁體中文的目標，保留使用者說的內容與數字" } }, "goal"));
+        return tools;
     }
 
     /// <summary>BLOCKING: the model waits for the result, so it takes one step at a time.</summary>

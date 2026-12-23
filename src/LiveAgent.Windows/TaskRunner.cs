@@ -3,7 +3,8 @@ using LiveAgent.Core.Live;
 
 namespace LiveAgent.Windows;
 
-public sealed record TaskRequest(string Goal, bool Execute, int MaxSteps);
+/// <summary>With <paramref name="Speech"/> the goal is what was said, and <paramref name="Goal"/> is empty.</summary>
+public sealed record TaskRequest(string Goal, bool Execute, int MaxSteps, byte[]? Speech = null);
 
 public sealed record TaskOutcome(RunResult Result, long Tokens, string LogPath)
 {
@@ -17,14 +18,18 @@ public static class TaskRunner
 {
     /// <summary><paramref name="onResult"/> runs as soon as the result is settled; this returns after it has also been spoken.</summary>
     public static async Task<TaskOutcome> RunAsync(TaskRequest request, string key, Settings settings, IApprovalGate approvals,
-        Action<string> status, Action<StepRecord> onStep, Action<TaskOutcome> onResult, CancellationToken ct)
+        Action<string> status, Action<StepRecord> onStep, Action<TaskOutcome> onResult, CancellationToken ct, Action<string>? onGoal = null)
     {
         using var log = new JsonLog("runs", "run");
         using var executor = new DesktopExecutor();
         var meter = new TokenMeter(settings.TokensPerMinute);
         using var speaker = settings.Voice == VoiceMode.Off ? null : new WindowsSpeaker(status);
-        await using var client = new LiveClient(() => new WebSocketLiveTransport(), key,
-            settings.Setup(AgentPrompt.Instruction(request.Goal, !request.Execute, speak: settings.Voice == VoiceMode.All), AgentPrompt.Tools()), log: status);
+        string Instruction(string? goal) => AgentPrompt.Instruction(goal, !request.Execute, speak: settings.Voice == VoiceMode.All);
+        var spoken = request.Speech is { } pcm ? new SpokenGoal(pcm, Instruction, onGoal) : null;
+        var setup = spoken is null
+            ? settings.Setup(Instruction(request.Goal), AgentPrompt.Tools())
+            : settings.Setup(Instruction(null), AgentPrompt.VoiceTools()) with { Voice = true };
+        await using var client = new LiveClient(() => new WebSocketLiveTransport(), key, setup, log: status);
         var loop = new AgentLoop(client, new DesktopScreen(settings.Area, settings.MaxWidth), executor, approvals, meter,
             new AgentOptions { DryRun = !request.Execute, MaxSteps = request.MaxSteps, Confirm = settings.Confirm, Delivery = settings.Delivery }, status: status,
             onStep: s =>
@@ -32,7 +37,7 @@ public static class TaskRunner
                 onStep(s);
                 // The typed text is left out; so is the outcome of listing, which is screen content.
                 log.Write(new { s.Step, action = s.Log, s.Performed, s.Element, s.ContextTokens, s.TokensPerMinute });
-            }, speaker: settings.Voice == VoiceMode.All ? speaker : null);
+            }, speaker: settings.Voice == VoiceMode.All ? speaker : null, spoken: spoken);
         var result = await loop.RunAsync(ct).ConfigureAwait(false);
         log.Write(new { status = result.Status.ToString(), result.Steps, result.Resyncs, meter.Total });
         var outcome = new TaskOutcome(result, meter.Total, log.FilePath);
@@ -54,12 +59,23 @@ public static class Consent
         使用免費層時，Google 會用這些內容改進產品，也可能由人工審閱。請先關閉含有個人或機密資料的視窗。
         """;
 
-    private static string FilePath => Path.Combine(Settings.Folder, "consent.json");
-    public static bool Given => File.Exists(FilePath);
+    /// <summary>Asked separately, the first time the microphone is used.</summary>
+    public const string MicrophoneNotice = """
+        按住說話時會錄下麥克風的聲音並傳給 Google Gemini；放開後停止，錄音不存檔。
+        使用免費層時，Google 會用這些內容改進產品，也可能由人工審閱。
+        """;
 
-    public static void Give()
+    private static string FilePath => Path.Combine(Settings.Folder, "consent.json");
+    private static string MicrophonePath => Path.Combine(Settings.Folder, "consent-microphone.json");
+    public static bool Given => File.Exists(FilePath);
+    public static bool MicrophoneGiven => File.Exists(MicrophonePath);
+
+    public static void Give() => Write(FilePath);
+    public static void GiveMicrophone() => Write(MicrophonePath);
+
+    private static void Write(string path)
     {
         Directory.CreateDirectory(Settings.Folder);
-        File.WriteAllText(FilePath, $$"""{"agreedAt":"{{DateTimeOffset.Now:O}}"}""");
+        File.WriteAllText(path, $$"""{"agreedAt":"{{DateTimeOffset.Now:O}}"}""");
     }
 }

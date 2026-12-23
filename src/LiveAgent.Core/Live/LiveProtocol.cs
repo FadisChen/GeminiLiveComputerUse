@@ -19,7 +19,11 @@ public enum FrameDelivery
 }
 
 /// <summary>Everything a connection is set up with. The same values are repeated when resuming.</summary>
-public sealed record LiveSetup(string Model, string Instruction, JsonArray Tools, MediaResolution Resolution, int TriggerTokens, int TargetTokens);
+public sealed record LiveSetup(string Model, string Instruction, JsonArray Tools, MediaResolution Resolution, int TriggerTokens, int TargetTokens)
+{
+    /// <summary>The client says where speech starts and ends; only for a session that is given recorded speech.</summary>
+    public bool Voice { get; init; }
+}
 
 public sealed record ToolCall(string Id, string Name, JsonObject Args);
 
@@ -63,7 +67,7 @@ public static class LiveProtocol
     {
         var resumption = new JsonObject();
         if (handle is not null) resumption["handle"] = handle;
-        return Text(new JsonObject
+        var message = new JsonObject
         {
             ["setup"] = new JsonObject
             {
@@ -83,8 +87,20 @@ public static class LiveProtocol
                     ["slidingWindow"] = new JsonObject { ["targetTokens"] = s.TargetTokens.ToString(CultureInfo.InvariantCulture) },
                 },
             },
-        });
+        };
+        // Recorded speech has no silence after it that the server could detect the end by.
+        if (s.Voice) message["setup"]!["realtimeInputConfig"] = new JsonObject { ["automaticActivityDetection"] = new JsonObject { ["disabled"] = true } };
+        return Text(message);
     }
+
+    public static string ActivityStart() => """{"realtimeInput":{"activityStart":{}}}""";
+    public static string ActivityEnd() => """{"realtimeInput":{"activityEnd":{}}}""";
+
+    /// <summary>A piece of recorded speech: PCM, 16 kHz, 16-bit, mono.</summary>
+    public static string Audio(byte[] pcm) => Text(new JsonObject
+    {
+        ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["mimeType"] = "audio/pcm;rate=16000", ["data"] = Convert.ToBase64String(pcm) } },
+    });
 
     public static string Frame(byte[] jpeg) => Text(new JsonObject
     {

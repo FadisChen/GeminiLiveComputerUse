@@ -32,7 +32,7 @@ int Help()
           key                       儲存 Gemini API Key（加密，只限此 Windows 帳號）；環境變數 GEMINI_API_KEY 優先
           key delete                刪除已儲存的 Key
           selftest                  不連線的本機檢查（會短暫控制滑鼠與鍵盤）
-          probe <名稱>              可行性實測：connect、grounding、freshness、tokens、endurance；all 依序全部執行
+          probe <名稱>              可行性實測：connect、grounding、freshness、tokens、endurance、voice；all 依序全部執行
           run "目標" [選項]         執行任務，預設試行（不操作電腦）
               --execute             實際操作電腦
               --max-steps <n>       每執行 n 步詢問是否繼續，預設 100

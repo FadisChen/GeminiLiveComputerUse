@@ -38,7 +38,7 @@ public sealed class LiveClient : IAsyncDisposable
 
     private readonly Func<ILiveTransport> _factory;
     private readonly string _key;
-    private readonly LiveSetup _setup;
+    private volatile LiveSetup _setup;
     private readonly TimeProvider _time;
     private readonly Action<string>? _log;
     private readonly CancellationTokenSource _stop = new();
@@ -205,6 +205,26 @@ public sealed class LiveClient : IAsyncDisposable
     {
         if (jpeg is not null) _lastFrame = jpeg;
         SendInput(LiveProtocol.Turn(text, jpeg));
+    }
+
+    /// <summary>Sends recorded speech as one turn of the user; needs <see cref="LiveSetup.Voice"/>.</summary>
+    public void SendSpeech(byte[] pcm)
+    {
+        const int piece = 3200; // 100 ms
+        Send(LiveProtocol.ActivityStart());
+        for (var at = 0; at < pcm.Length; at += piece) Send(LiveProtocol.Audio(pcm[at..Math.Min(at + piece, pcm.Length)]));
+        SendInput(LiveProtocol.ActivityEnd());
+    }
+
+    /// <summary>
+    /// The goal is known now. The next <see cref="ConnectAsync"/> starts a new session set up as for a typed goal: a session
+    /// that was given speech does not reliably see the pictures sent with tool results.
+    /// </summary>
+    public void Restart(string instruction, JsonArray tools)
+    {
+        _setup = _setup with { Instruction = instruction, Tools = tools, Voice = false };
+        _handle = null;
+        _lastFrame = null;
     }
 
     public void SendToolResponse(IReadOnlyList<(ToolCall Call, JsonObject Response)> answers, byte[]? jpeg, FrameDelivery delivery)

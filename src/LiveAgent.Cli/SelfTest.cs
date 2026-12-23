@@ -91,6 +91,14 @@ internal static class SelfTest
         }
         using (var watch = new EscapeWatch(() => { })) Check("Esc 監看", watch.Active);
 
+        var heard = new List<TalkEvent>();
+        using (var talk = new TalkKeyWatch(new TalkKey(new Settings().TalkKeyCode()), e => { lock (heard) heard.Add(e); }))
+        {
+            await executor.ExecuteAsync(new PressKeysAction("f7"), null, default);
+            await Task.Delay(300);
+            Check("模擬的 F7 不能讓它收音", talk.Active && heard.Count == 0);
+        }
+
         await OverlayAsync(form, executor, screen, Check);
 
         Console.WriteLine(failed == 0 ? "\n全部通過（未連線 Gemini）。" : $"\n{failed} 項失敗。");

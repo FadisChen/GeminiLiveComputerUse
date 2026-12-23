@@ -73,8 +73,42 @@ public static class Overlay
         SetWindowPos(window, HWND_TOPMOST, at.X, at.Y, at.Width, at.Height, SWP_NOACTIVATE);
 }
 
-/// <summary>Feeds the keyboard to <see cref="ApprovalKeys"/>. On its own thread: a busy window would make Windows drop the hook.</summary>
-public sealed class ApprovalKeyWatch : IDisposable
+/// <summary>Feeds the keyboard to <see cref="ApprovalKeys"/>.</summary>
+public sealed class ApprovalKeyWatch(ApprovalKeys keys, Action<bool> onAnswer) : IDisposable
+{
+    private readonly KeyboardHook _hook = new("ApprovalKeys", (key, down, injected) =>
+    {
+        var (take, answer) = keys.OnKey(key, down, injected);
+        if (answer is { } yes) onAnswer(yes);
+        return take;
+    });
+
+    /// <summary>False when Windows refused the hook: only the buttons work then.</summary>
+    public bool Active => _hook.Active;
+
+    public void Dispose() => _hook.Dispose();
+}
+
+/// <summary>Feeds the keyboard to <see cref="TalkKey"/>.</summary>
+public sealed class TalkKeyWatch(TalkKey talk, Action<TalkEvent> onEvent) : IDisposable
+{
+    private readonly KeyboardHook _hook = new("TalkKey", (key, down, injected) =>
+    {
+        var (take, happened) = talk.OnKey(key, down, injected);
+        if (happened is { } e) onEvent(e);
+        return take;
+    });
+
+    public bool Active => _hook.Active;
+
+    public void Dispose() => _hook.Dispose();
+}
+
+/// <summary>
+/// A low-level keyboard hook on its own thread: a busy window would make Windows drop it. The handler returns true to keep
+/// the key from the app in front, and must return quickly.
+/// </summary>
+internal sealed class KeyboardHook : IDisposable
 {
     private const int WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
     private const uint LLKHF_INJECTED = 0x10;
@@ -93,16 +127,14 @@ public sealed class ApprovalKeyWatch : IDisposable
     private readonly Thread _thread;
     private readonly HookProc _proc; // kept alive: the delegate must not be collected while hooked
 
-    public ApprovalKeyWatch(ApprovalKeys keys, Action<bool> onAnswer)
+    public KeyboardHook(string name, Func<int, bool, bool, bool> handle)
     {
         _proc = (code, wParam, lParam) =>
         {
             if (code >= 0)
             {
                 var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-                var (take, answer) = keys.OnKey((int)info.vkCode, wParam is WM_KEYDOWN or WM_SYSKEYDOWN, (info.flags & LLKHF_INJECTED) != 0);
-                if (answer is { } yes) onAnswer(yes);
-                if (take) return 1;
+                if (handle((int)info.vkCode, wParam is WM_KEYDOWN or WM_SYSKEYDOWN, (info.flags & LLKHF_INJECTED) != 0)) return 1;
             }
             return CallNextHookEx(0, code, wParam, lParam);
         };
@@ -115,12 +147,11 @@ public sealed class ApprovalKeyWatch : IDisposable
             started.Set();
             System.Windows.Forms.Application.Run(_context);
             if (hook != 0) UnhookWindowsHookEx(hook);
-        }) { IsBackground = true, Name = "ApprovalKeys" };
+        }) { IsBackground = true, Name = name };
         _thread.Start();
         started.Wait();
     }
 
-    /// <summary>False when Windows refused the hook: only the buttons work then.</summary>
     public bool Active { get; private set; }
 
     public void Dispose()

@@ -22,6 +22,11 @@ public partial class HudWindow : Window
     private TaskCompletionSource<bool>? _notice;
     private double _bottom = double.NaN;
     private bool _closing;
+    private TalkKey? _talk;
+    private TalkKeyWatch? _talkWatch;
+    private Microphone? _microphone;
+    private readonly System.Windows.Threading.DispatcherTimer _listening = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private long _heardSince;
 
     public HudWindow()
     {
@@ -43,7 +48,103 @@ public partial class HudWindow : Window
             _bottom = area.Bottom - 12;
             Top = _bottom - ActualHeight;
             Goal.Focus();
+            ListenForTalkKey(saved);
         };
+        _listening.Tick += (_, _) => ShowListening();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _talkWatch?.Dispose();
+        StopListening(send: false);
+        base.OnClosed(e);
+    }
+
+    // ---- speaking ---------------------------------------------------------------------------
+
+    private void ListenForTalkKey(Settings settings)
+    {
+        try
+        {
+            _talk = new TalkKey(settings.TalkKeyCode());
+            _talkWatch = new TalkKeyWatch(_talk, e => Dispatcher.BeginInvoke(() => OnTalk(e)));
+            MicButton.ToolTip = $"按住說話（或按住 {settings.TalkKey}）";
+        }
+        catch (CommandException x) { _ = NoticeAsync("說話按鍵無法使用", x.Message); }
+    }
+
+    private void OnTalk(TalkEvent happened)
+    {
+        switch (happened)
+        {
+            case TalkEvent.Start: StartListening(); break;
+            case TalkEvent.Tap:
+                StopListening(send: false);
+                TypeInstead();
+                break;
+            case TalkEvent.Send: StopListening(send: true); break;
+        }
+    }
+
+    private void TypeInstead()
+    {
+        WindowState = WindowState.Normal;
+        WindowsSetup.BringToFront(Handle);
+        Activate();
+        Goal.Focus();
+    }
+
+    private void OnMicDown(object sender, MouseButtonEventArgs e) => StartListening();
+
+    private void OnMicUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_microphone is null) return;
+        // A click is not an instruction.
+        var held = Environment.TickCount64 - _heardSince >= 300;
+        StopListening(send: held);
+        if (!held) _ = NoticeAsync("按住才能說話", "按住麥克風鈕說出要做的事，說完放開。");
+    }
+
+    private async void StartListening()
+    {
+        if (_running is not null || _starting || _microphone is not null) return;
+        try
+        {
+            CloseNotice(false);
+            if (!Consent.MicrophoneGiven)
+            {
+                WindowState = WindowState.Normal;
+                if (await NoticeAsync("麥克風告知", Consent.MicrophoneNotice + "\n\n是否同意？同意後請再按住一次。", question: true)) Consent.GiveMicrophone();
+                return;
+            }
+            WindowState = WindowState.Normal;
+            _heardSince = Environment.TickCount64;
+            _microphone = new Microphone(level => Level.Width = Math.Min(1, level * 2) * Math.Max(0, ((FrameworkElement)Level.Parent).ActualWidth - 2));
+            Show(ListenPanel, true);
+            ShowListening();
+            _listening.Start();
+        }
+        catch (CommandException x) { _ = NoticeAsync("無法收音", x.Message); }
+    }
+
+    private void ShowListening()
+    {
+        var length = TimeSpan.FromMilliseconds(Environment.TickCount64 - _heardSince);
+        ListenText.Text = $"● 收音中 {length.TotalSeconds:0.0} 秒，放開送出";
+        if (length >= Microphone.Longest) StopListening(send: true);
+    }
+
+    private void StopListening(bool send)
+    {
+        if (_microphone is not { } microphone) return;
+        _microphone = null;
+        _listening.Stop();
+        Show(ListenPanel, false);
+        byte[] heard;
+        using (microphone) heard = microphone.Stop();
+        if (!send) return;
+        if (!SpokenInput.Audible(heard)) _ = NoticeAsync("沒有聽到聲音", "請靠近麥克風，按住後再說一次。");
+        else Start(heard);
     }
 
     public nint Handle => new WindowInteropHelper(this).EnsureHandle();
@@ -183,11 +284,14 @@ public partial class HudWindow : Window
         return settings;
     }
 
-    private async void OnStart(object sender, RoutedEventArgs e)
+    private void OnStart(object sender, RoutedEventArgs e) => Start(null);
+
+    /// <summary>With <paramref name="speech"/> the goal is what was said; otherwise it is what is typed.</summary>
+    private async void Start(byte[]? speech)
     {
         if (_running is not null || _starting) return;
         _starting = true;
-        try { await RunAsync(); }
+        try { await RunAsync(speech); }
         catch (CommandException x) { _ = NoticeAsync("無法執行", x.Message); }
         // Whatever went wrong must end up in front of the user, not take the window down with it.
         catch (Exception x) { _ = NoticeAsync("任務已停止", "發生未預期的錯誤：" + x.Message); }
@@ -197,11 +301,11 @@ public partial class HudWindow : Window
 
     private bool _starting;
 
-    private async Task RunAsync()
+    private async Task RunAsync(byte[]? speech)
     {
         CloseNotice(false);
-        var goal = Goal.Text.Trim();
-        if (goal.Length == 0) { Goal.Focus(); throw new CommandException("請輸入要完成的事。"); }
+        var goal = speech is null ? Goal.Text.Trim() : "";
+        if (speech is null && goal.Length == 0) { Goal.Focus(); throw new CommandException("請輸入要完成的事。"); }
         if (!int.TryParse(MaxSteps.Text, out var maxSteps) || maxSteps < 1) { Show(SettingsPanel, true); MaxSteps.Focus(); throw new CommandException("詢問的步數必須是大於 0 的整數。"); }
         if (WindowsSetup.Locked()) throw new CommandException("電腦目前已鎖定，請解鎖後再執行。");
         if (_keys.Load() is null) AskForKey();
@@ -214,6 +318,7 @@ public partial class HudWindow : Window
         }
 
         using var stop = _running = new CancellationTokenSource();
+        if (_talk is not null) _talk.Enabled = false;
         try
         {
             using var escape = new EscapeWatch(stop.Cancel);
@@ -224,27 +329,32 @@ public partial class HudWindow : Window
             Show(StepsScroll, false);
             Show(SettingsPanel, false);
             StepText.Text = "";
+            ShowGoal(goal.Length > 0 ? goal : "（語音指令，辨識中）");
             SetStatus("準備中");
             using var overlay = new TaskOverlay(this);
             // Minimizing hands the focus back to the window the user had in front.
             WindowState = WindowState.Minimized;
             await Task.Delay(500);
             overlay.Show();
-            var request = new TaskRequest(goal, Execute.IsChecked == true, maxSteps);
+            var request = new TaskRequest(goal, Execute.IsChecked == true, maxSteps, speech);
             // Off this thread: looking at the screen and at accessibility blocks.
             var final = await Task.Run(() => TaskRunner.RunAsync(request, key, settings, overlay, overlay.Status,
                 s => Dispatcher.BeginInvoke(() => AddStep(s)),
                 // Shown before it is spoken; the frame is for the work, which is over.
-                o => Dispatcher.BeginInvoke(() => { overlay.Dispose(); ShowResult(o, !request.Execute); }), stop.Token));
+                o => Dispatcher.BeginInvoke(() => { overlay.Dispose(); ShowResult(o, !request.Execute); }), stop.Token,
+                g => Dispatcher.BeginInvoke(() => { Goal.Text = g; ShowGoal(g); })));
             ResultNumbers.Text = final.Numbers;
         }
         finally
         {
             _running = null;
+            if (_talk is not null) _talk.Enabled = true;
             ShowKeyStatus();
             if (!_closing && WindowState == WindowState.Minimized) { WindowState = WindowState.Normal; Activate(); }
         }
     }
+
+    private void ShowGoal(string goal) => GoalLine.Text = "目標：" + goal.ReplaceLineEndings(" ");
 
     private void AddStep(StepRecord step)
     {

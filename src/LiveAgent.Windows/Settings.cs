@@ -21,6 +21,9 @@ public sealed record Settings
     /// <summary>What is said out loud.</summary>
     public VoiceMode Voice { get; init; } = VoiceMode.Result;
 
+    /// <summary>Held to speak an instruction; a name of <see cref="System.Windows.Forms.Keys"/>.</summary>
+    public string TalkKey { get; init; } = "F7";
+
     /// <summary>Which actions wait for the user's yes.</summary>
     public ConfirmMode Confirm { get; init; } = ConfirmMode.All;
 
@@ -42,6 +45,10 @@ public sealed record Settings
         File.WriteAllText(File_, JsonSerializer.Serialize(this, Json));
         return File_;
     }
+
+    /// <summary>The virtual key code of <see cref="TalkKey"/>.</summary>
+    public int TalkKeyCode() => Enum.TryParse<System.Windows.Forms.Keys>(TalkKey, ignoreCase: true, out var key) && key != System.Windows.Forms.Keys.None
+        ? (int)key : throw new CommandException($"settings.json 的 TalkKey「{TalkKey}」不是按鍵名稱。");
 
     public LiveSetup Setup(string instruction, System.Text.Json.Nodes.JsonArray tools) =>
         new(Model, instruction, tools, Resolution, TriggerTokens, TargetTokens);
